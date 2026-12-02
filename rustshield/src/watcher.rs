@@ -59,7 +59,7 @@ fn handle_event(event: Event, db: &Arc<SignatureDb>, yara: &Arc<YaraEngine>) {
         return;
     }
     for path in event.paths {
-        if !path.is_file() {
+        if !path.is_file() || crate::paths::is_internal(&path) {
             continue;
         }
         let fname = path

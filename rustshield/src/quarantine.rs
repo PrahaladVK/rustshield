@@ -1,4 +1,9 @@
 // quarantine.rs — move threats to an isolated folder, log to DB, support restore
+//
+// Quarantined files are stored XOR-encoded (extension `.rsq`) so they cannot be
+// run by accident and other scanners do not keep re-detecting them. Files
+// quarantined by versions before 1.0.0 (extension `.quarantined`) were stored
+// as-is and are restored as-is.
 
 use std::fs;
 use std::io;
@@ -6,36 +11,71 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::db::SignatureDb;
+use crate::paths;
 
-const QUARANTINE_DIR: &str = "C:\\ProgramData\\RustShield\\Quarantine";
+const XOR_KEY: u8 = 0xA5;
+const ENCODED_EXT: &str = "rsq";
 
-/// Move a malicious file to quarantine and log to DB.
-/// Uses sha256+timestamp as filename to avoid collisions.
+fn xor_in_place(data: &mut [u8]) {
+    for b in data.iter_mut() {
+        *b ^= XOR_KEY;
+    }
+}
+
+/// Move a malicious file to quarantine and log it.
+/// Works across drives: the file is read, encoded, written to the quarantine
+/// folder and only then deleted from its original location.
 pub fn quarantine_file(
     path: &Path,
     db: &Arc<SignatureDb>,
     sha256: &str,
     threat_name: &str,
 ) -> io::Result<PathBuf> {
-    fs::create_dir_all(QUARANTINE_DIR)?;
+    quarantine_into(&paths::quarantine_dir(), path, db, sha256, threat_name)
+}
+
+fn quarantine_into(
+    dir: &Path,
+    path: &Path,
+    db: &Arc<SignatureDb>,
+    sha256: &str,
+    threat_name: &str,
+) -> io::Result<PathBuf> {
+    fs::create_dir_all(dir)?;
 
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
-    let dest_name = format!("{}_{}.quarantined", &sha256[..16], ts);
-    let dest = Path::new(QUARANTINE_DIR).join(&dest_name);
+        .as_nanos();
+    let prefix: String = sha256.chars().take(16).collect();
+    let dest = dir.join(format!("{}_{}.{}", prefix, ts, ENCODED_EXT));
+
+    let mut data = fs::read(path)?;
+    xor_in_place(&mut data);
+    fs::write(&dest, &data)?;
+
+    if let Err(e) = fs::remove_file(path) {
+        // Could not remove the original (locked, or no permission): undo so we
+        // don't claim a file is quarantined while it is still in place.
+        let _ = fs::remove_file(&dest);
+        return Err(e);
+    }
 
     let original_path = path.to_string_lossy().to_string();
-    fs::rename(path, &dest)?;
-
-    let _ = db.log_quarantine(sha256, threat_name, &original_path, &dest.to_string_lossy());
+    if let Err(e) = db.log_quarantine(sha256, threat_name, &original_path, &dest.to_string_lossy())
+    {
+        log::error!(
+            "Quarantined '{}' but could not log it: {}",
+            original_path,
+            e
+        );
+    }
     log::info!("Quarantined '{}' → '{}'", original_path, dest.display());
     Ok(dest)
 }
 
 /// Restore a quarantined file to its original location.
-/// Returns Err if the original path's parent directory no longer exists.
+/// Refuses to overwrite a file that now exists at that location.
 pub fn restore_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Result<String> {
     let item = db
         .get_quarantine_item(quarantine_item_id)
@@ -51,11 +91,23 @@ pub fn restore_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Resul
     }
 
     let orig = Path::new(&item.original_path);
+    if orig.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "A file already exists at the original location",
+        ));
+    }
     if let Some(parent) = orig.parent() {
         fs::create_dir_all(parent)?;
     }
 
-    fs::rename(qpath, orig)?;
+    let mut data = fs::read(qpath)?;
+    if qpath.extension().and_then(|e| e.to_str()) == Some(ENCODED_EXT) {
+        xor_in_place(&mut data);
+    }
+    fs::write(orig, &data)?;
+    fs::remove_file(qpath)?;
+
     let _ = db.mark_restored(quarantine_item_id);
     log::info!(
         "Restored '{}' → '{}'",
@@ -63,4 +115,37 @@ pub fn restore_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Resul
         item.original_path
     );
     Ok(item.original_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quarantine_and_restore_round_trip() {
+        let tmp = std::env::temp_dir().join(format!("rs_q_test_{}", std::process::id()));
+        let qdir = tmp.join("q");
+        fs::create_dir_all(&tmp).unwrap();
+        let file = tmp.join("sample.bin");
+        let content = b"not really malware, just test bytes";
+        fs::write(&file, content).unwrap();
+
+        let db = Arc::new(SignatureDb::open_in_memory().unwrap());
+        let sha = crate::scanner::hash_file(&file).unwrap();
+        let dest = quarantine_into(&qdir, &file, &db, &sha, "Test").unwrap();
+
+        assert!(!file.exists(), "original should be removed");
+        let stored = fs::read(&dest).unwrap();
+        assert_ne!(stored.as_slice(), content, "stored copy must be encoded");
+
+        let id = db.get_quarantine_items().unwrap()[0].id;
+        let restored = restore_file(id, &db).unwrap();
+        assert_eq!(fs::read(&restored).unwrap(), content);
+        assert!(!dest.exists());
+        assert!(db.get_quarantine_items().unwrap().is_empty());
+
+        // Restoring again must fail cleanly.
+        assert!(restore_file(id, &db).is_err());
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

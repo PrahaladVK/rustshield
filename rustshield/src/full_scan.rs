@@ -57,6 +57,9 @@ fn process_file(
     files_scanned: &mut usize,
     threats_found: &mut usize,
 ) {
+    if crate::paths::is_internal(path) {
+        return;
+    }
     if path.metadata().map(|m| m.len() == 0).unwrap_or(false) {
         return;
     }
@@ -161,6 +164,7 @@ pub fn scan_paths(
             // Directory walk
             for entry in WalkDir::new(root)
                 .into_iter()
+                .filter_entry(|e| !crate::paths::is_internal(e.path()))
                 .filter_map(|e| e.ok())
                 .filter(|e| e.file_type().is_file())
             {
