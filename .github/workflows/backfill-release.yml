@@ -1,8 +1,9 @@
 name: Backfill release
 
 # Rebuilds the downloads for a release tagged before the Release workflow
-# existed (v0.1.0, v0.1.1). Those tags have no lockfiles, so dependencies
-# resolve fresh, and the manifests are stamped with the tag's version.
+# existed (v0.1.0, v0.1.1). Those tags have no lockfiles, so main's lockfiles
+# are used (the dependencies are unchanged), and the manifests are stamped
+# with the tag's version.
 on:
   workflow_dispatch:
     inputs:
@@ -47,12 +48,16 @@ jobs:
       - name: Stamp the tag's version into every manifest
         run: |
           V="${TAG#v}"
+          cp main-branch/rustshield/Cargo.lock rustshield/
+          cp main-branch/rustshield-gui/package-lock.json rustshield-gui/
+          cp main-branch/rustshield-gui/src-tauri/Cargo.lock rustshield-gui/src-tauri/
           sed -i "0,/^version = \".*\"/s//version = \"$V\"/" rustshield/Cargo.toml
           sed -i "0,/^version = \".*\"/s//version = \"$V\"/" rustshield-gui/src-tauri/Cargo.toml
           node -e "
             const fs=require('fs');
-            for (const f of ['rustshield-gui/package.json','rustshield-gui/src-tauri/tauri.conf.json']) {
+            for (const f of ['rustshield-gui/package.json','rustshield-gui/package-lock.json','rustshield-gui/src-tauri/tauri.conf.json']) {
               const j=JSON.parse(fs.readFileSync(f,'utf8')); j.version='$V';
+              if (j.packages && j.packages['']) j.packages[''].version='$V';
               fs.writeFileSync(f, JSON.stringify(j,null,2)+'\n');
             }"
           grep -m1 '^version' rustshield/Cargo.toml rustshield-gui/src-tauri/Cargo.toml
@@ -65,7 +70,7 @@ jobs:
 
       - name: Build GUI installers
         run: |
-          for i in 1 2 3; do npm install && break; [ "$i" = 3 ] && exit 1; echo "npm install failed, retrying in 20s"; sleep 20; done
+          for i in 1 2 3; do npm ci && break; [ "$i" = 3 ] && exit 1; echo "npm ci failed, retrying in 20s"; sleep 20; done
           npx tauri build
         working-directory: rustshield-gui
 
