@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.x   | ✅ Active development |
-| < 0.1.0 | ❌ Not supported |
+| 0.1.3+  | ✅ Active development |
+| < 0.1.3 | ❌ Not supported — affected by the local API origin issue fixed in 0.1.3 |
 
 ## Scope
 

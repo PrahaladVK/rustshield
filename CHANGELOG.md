@@ -17,6 +17,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.3] — 2026-12-02
+
+### Security
+- The local API accepted requests from any website (`Access-Control-Allow-Origin: *`),
+  so a malicious page could add exceptions or restore quarantined threats. Requests
+  from browser origins other than the RustShield app (and the Vite dev server) are
+  now refused with `403`, including simple requests that skip the CORS preflight ([#19])
+
+### Fixed
+- Only one scan can run at a time; a second request gets `409 Conflict` ([#20])
+- Custom scans of a path that doesn't exist return `400` instead of reporting a
+  clean result; the GUI shows why a scan didn't start ([#20])
+- A failed scan task no longer panics the `/scan` handler or leaves the progress
+  stuck on "scanning" ([#18])
+- Empty exception requests (no hash and no path) are rejected
+- Negative history page numbers are clamped
+- The engine exits with a clear message if port 7878 is already in use
+
 ## [0.1.2] — 2026-12-02
 
 ### Fixed
@@ -116,7 +134,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/PrahaladVK/rustshield/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/PrahaladVK/rustshield/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/PrahaladVK/rustshield/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/PrahaladVK/rustshield/releases/tag/v0.1.0
@@ -126,3 +145,5 @@ Initial release — core engine and desktop GUI functional end-to-end.
 [#17]: https://github.com/PrahaladVK/rustshield/issues/17
 [#18]: https://github.com/PrahaladVK/rustshield/issues/18
 [#25]: https://github.com/PrahaladVK/rustshield/issues/25
+[#19]: https://github.com/PrahaladVK/rustshield/issues/19
+[#20]: https://github.com/PrahaladVK/rustshield/issues/20
