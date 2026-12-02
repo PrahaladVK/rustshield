@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.3+  | ✅ Active development |
-| < 0.1.3 | ❌ Not supported — affected by the local API origin issue fixed in 0.1.3 |
+| 1.0.x   | ✅ Supported |
+| < 1.0   | ❌ Not supported — please upgrade (0.1.2 and earlier expose the local API to any website) |
 
 ## Scope
 
@@ -27,7 +27,7 @@ The following are **out of scope**:
 - Social engineering attacks
 - Bugs in third-party dependencies (report those upstream — yara-x, axum, etc.)
 - The engine not having a kernel driver or Microsoft AV certification
-  (this is an intentional scope limitation)
+  (an intentional scope limitation)
 
 ## Reporting a Vulnerability
 
@@ -60,7 +60,7 @@ RustShield follows **coordinated disclosure**:
 
 ## Important Notice
 
-RustShield is an independent open-source project and is not intended
-for production use in enterprise environments without further hardening. It
-operates entirely in user mode without kernel driver support or Microsoft AV
-certification. Use it at your own risk in production settings.
+RustShield operates entirely in user mode, without a kernel driver or Microsoft
+AV certification, so it can't stop threats that run with administrator rights
+before it sees them. Use it alongside, not instead of, a certified antivirus in
+enterprise environments.

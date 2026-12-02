@@ -1,8 +1,7 @@
 # Contributing to RustShield
 
-Thank you for your interest in contributing! RustShield is an open-source
-project, and contributions — bug reports, YARA rules, documentation
-improvements, and code fixes — are welcome.
+Thank you for your interest in contributing! Bug reports, YARA rules,
+documentation improvements and code fixes are all welcome.
 
 ---
 
@@ -14,6 +13,7 @@ improvements, and code fixes — are welcome.
 - [Commit Message Format](#commit-message-format)
 - [Pull Request Process](#pull-request-process)
 - [YARA Rule Contributions](#yara-rule-contributions)
+- [Versioning and Releases](#versioning-and-releases)
 - [Reporting Bugs](#reporting-bugs)
 
 ---
@@ -22,7 +22,7 @@ improvements, and code fixes — are welcome.
 
 ### Prerequisites
 
-- Rust 1.75+ (`https://rustup.rs`)
+- Rust 1.87+ (`https://rustup.rs`)
 - Microsoft C++ Build Tools (MSVC linker)
 - Node.js LTS v20+ and npm v10+
 - WebView2 Runtime (Windows 11 includes it; Windows 10 installer at microsoft.com)
@@ -47,13 +47,12 @@ cd rustshield
 cargo test
 ```
 
-To test detection without using real malware, drop an EICAR test file into
-`C:\Users\Public\Downloads` — it is a harmless industry-standard string that
-every AV tool recognises as a test threat:
+Tests never write real or test malware to disk. They use harmless marker
+strings with their own temporary YARA rules, because Windows Defender blocks
+EICAR files (and would fail the test run).
 
-```
-X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*
-```
+To try detection by hand, use the EICAR test string in a folder you have
+excluded from Windows Defender, then run a custom scan of that folder.
 
 ---
 
@@ -87,9 +86,9 @@ Use these branch name prefixes:
 ### 3. Test before submitting
 
 ```powershell
-cargo build          # must compile with no errors
-cargo clippy         # no new warnings
-cargo fmt --check    # code must be formatted
+cargo test                                 # all tests pass
+cargo clippy --all-targets -- -D warnings  # no warnings
+cargo fmt --check                          # code is formatted
 ```
 
 ---
@@ -147,7 +146,7 @@ docs: update CHANGELOG with v0.1.1 entry
 
 ## Pull Request Process
 
-1. Ensure `cargo build`, `cargo clippy`, and `cargo fmt --check` all pass
+1. Ensure `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` all pass
 2. Update `CHANGELOG.md` under `## [Unreleased]` with what you changed
 3. Open a pull request against the `main` branch
 4. Fill in the PR description — what changed, why, and how to test it
@@ -162,10 +161,45 @@ or include test/real malware samples will be closed immediately.
 
 YARA rule contributions are especially welcome. Before submitting:
 
-- Test the rule against the EICAR test file to confirm it does not
-  produce false positives on obvious benign inputs
+- Give the rule a `severity` (1–10): 7 and above quarantines, lower only
+  reports the file as suspicious
+- Check it does not fire on common benign files (installers, system tools)
 - Cite the source or research the rule is based on in the `meta` block
 - Rules **must not** contain or reference actual malware samples
+
+---
+
+## Versioning and Releases
+
+RustShield follows [Semantic Versioning](https://semver.org/). The engine,
+`rustshield-gui/package.json`, `tauri.conf.json` and the Tauri `Cargo.toml`
+always carry the same version.
+
+| Change | Bump | Example |
+|--------|------|---------|
+| Bug fix or small patch, no new behaviour | Patch | 1.0.0 → 1.0.1 |
+| New feature, backwards compatible | Minor | 1.0.1 → 1.1.0 |
+| Breaking change to the API, database or quarantine format | Major | 1.x → 2.0.0 |
+
+### Cutting a release
+
+1. Move the `## [Unreleased]` entries in `CHANGELOG.md` into a new
+   `## [X.Y.Z] — YYYY-MM-DD` section and add its compare link at the bottom
+2. Set the version in `rustshield/Cargo.toml`, `rustshield-gui/package.json`,
+   `rustshield-gui/package-lock.json`, `rustshield-gui/src-tauri/tauri.conf.json`
+   and `rustshield-gui/src-tauri/Cargo.toml`, then run `cargo update -w` in both
+   Rust folders so the lock files match
+3. Update the version badge in `README.md`
+4. Commit as `release: vX.Y.Z`, then tag and push:
+
+```powershell
+git tag -a vX.Y.Z -m "RustShield vX.Y.Z"
+git push origin main vX.Y.Z
+```
+
+The **Release** workflow checks the tag matches every manifest, runs the tests,
+builds the engine, importer and installers, and publishes the GitHub release with
+that version's changelog section and `SHA256SUMS.txt`.
 
 ---
 
@@ -174,7 +208,7 @@ YARA rule contributions are especially welcome. Before submitting:
 Open a [GitHub Issue](https://github.com/PrahaladVK/rustshield/issues/new/choose)
 using the **Bug report** template. Include:
 
-- RustShield version (`cargo run` output shows version at startup)
+- RustShield version (shown in the app sidebar and in the engine's first log line)
 - Windows version
 - Steps to reproduce
 - Engine log output (`$env:RUST_LOG="debug"; cargo run`)

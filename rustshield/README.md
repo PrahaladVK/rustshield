@@ -1,152 +1,100 @@
-<div align="center">
+# RustShield engine
 
-# 🛡 RustShield
+The detection engine and local API behind the RustShield desktop app.
+For an overview, installation and the versioning policy, see the
+[main README](../README.md). Version history is in [CHANGELOG.md](../CHANGELOG.md).
 
-**Lightweight Windows Endpoint Security Engine**
-
-[![Version](https://img.shields.io/badge/version-0.2.0-blue)](CHANGELOG.md)
-[![Rust](https://img.shields.io/badge/rust-1.75%2B-orange)](https://www.rust-lang.org/)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey)](https://www.microsoft.com/windows)
-
-
-</div>
-
----
-
-## What is RustShield?
-
-RustShield is a Windows antivirus/endpoint-protection engine built in Rust as an alternative to Windows Defender. It combines three independent detection layers, real-time file system monitoring, a quarantine system, and a native Tauri v2 desktop GUI — all without a kernel driver, scoped intentionally to user-mode operation.
-
-## Detection Pipeline
-
-```
-File arrives
-   │
-   ▼  Layer 0 — Exception whitelist      (path / hash — fastest, no I/O)
-   │
-   ▼  Layer 1 — SHA-256 signature DB     (SQLite, seeded from MalwareBazaar)
-   │
-   ▼  Layer 2 — YARA-X pattern rules     (catches whole malware families)
-   │
-   ▼  Layer 3 — PE structural heuristics (per-section entropy + W^X + packers)
-   │
-Verdict: Clean / Suspicious / Malicious
-```
-
-> **Planned — Layer 4**: ML inference via ONNX model trained on the EMBER dataset (`ort` crate)
-
-## Features
-
-| Feature | Status |
-|---------|--------|
-| SHA-256 signature scanning | ✅ Done |
-| YARA-X pattern rules | ✅ Done |
-| PE heuristics (entropy + W^X) | ✅ Done |
-| Real-time file monitoring (7 locations) | ✅ Done |
-| Quick scan (folders + running processes) | ✅ Done |
-| Full scan (all drives, cancellable) | ✅ Done |
-| Quarantine + restore | ✅ Done |
-| Exception whitelist (hash + path) | ✅ Done |
-| Scan report download (.txt) | ✅ Done |
-| Tauri v2 desktop GUI | ✅ Done |
-| ML inference layer (ONNX/EMBER) | 🔄 Planned |
-| Network connection monitor | 🔄 Planned |
-| Process spawn monitor | 🔄 Planned |
-| Windows Service wrapper | 🔄 Planned |
-
-## Quick Start
-
-### Prerequisites
-
-- **Rust** (1.75+): `https://rustup.rs`
-- **Microsoft C++ Build Tools** (MSVC linker): `https://visualstudio.microsoft.com/visual-cpp-build-tools/`
-- **Node.js LTS** (v20+): `https://nodejs.org`
-- **WebView2**: ships with Windows 11; installer available for Windows 10
-
-### Run the engine
+## Run
 
 ```powershell
-cd rustshield
-cargo run
-# API starts at http://127.0.0.1:7878
+cargo run --release
+# API ready on http://127.0.0.1:7878
 ```
 
-### Run the GUI
+Logging uses `env_logger`: `$env:RUST_LOG="debug"; cargo run` shows every file scanned.
+
+| Environment variable | Default | Purpose |
+|----------------------|---------|---------|
+| `RUSTSHIELD_DATA_DIR` | `%ProgramData%\RustShield` | Database, quarantine and extra rules |
+| `RUST_LOG` | `info` | Log level |
+
+## Detection pipeline
+
+| Layer | Source | Verdict |
+|-------|--------|---------|
+| 0. Exceptions | `exceptions` table, by path or SHA-256 (case-insensitive) | Clean |
+| 1. Signatures | `signatures` table, SHA-256 | Malicious |
+| 2. YARA-X | Bundled `rules/*.yar` + `%ProgramData%\RustShield\rules` | `severity` ≥ 7 malicious, otherwise suspicious |
+| 3. PE heuristics | Section entropy ≥ 7.4, W^X sections, packer names; 2+ signals | Suspicious |
+
+Files over 64 MB are hash-checked only. YARA rule sources (`.yar`, `.yara`) are
+not pattern-matched against the rules. Heuristics skip `System32`, `SysWOW64`,
+`WinSxS` and `Program Files`.
+
+Malicious files are quarantined: copied into `Quarantine\` XOR-encoded as `.rsq`,
+then removed from their original location (rolled back if removal fails).
+
+## API
+
+All routes are on `http://127.0.0.1:7878`. Requests that carry an `Origin` header
+are accepted only from `tauri://localhost`, `http://tauri.localhost`,
+`https://tauri.localhost`, `http://localhost:1420` and `http://127.0.0.1:1420`.
+
+| Method | Route | Description |
+|--------|-------|-------------|
+| GET | `/status` | Version, uptime, watched paths, drives, rule-file count, data folder |
+| POST | `/scan` | `{"path": "__QUICK__" \| "__FULL__" \| "<folder or file>"}`; `409` if a scan is running, `400` if the path doesn't exist |
+| POST | `/scan/cancel` | Cancel the running scan |
+| GET | `/scan/progress` | Live progress |
+| GET | `/scan/report` | Report of the last scan |
+| GET | `/detections?page=0&per_page=50` | Detection history |
+| GET | `/quarantine` | Quarantined files |
+| POST | `/quarantine/restore` | `{"id": 1, "add_exception": true}` |
+| GET / POST | `/exceptions` | List / add (`sha256` and/or `file_path` required) |
+| DELETE | `/exceptions/{id}` | Remove an exception |
+
+## Seed the signature database
+
+Export a hash list from [MalwareBazaar](https://bazaar.abuse.ch/export/) as
+`sha256,threat_name` lines (lines starting with `#` are skipped):
 
 ```powershell
-cd rustshield-gui
-npm install
-npm run tauri dev
+cargo run --release --bin import_hashes -- hashes.csv
 ```
 
-### Seed the signature database
+It writes to the same database as the engine.
 
-Download a hash CSV from [MalwareBazaar](https://bazaar.abuse.ch/export/) (format: `sha256,threat_name`):
+## Add YARA rules
+
+Drop `.yar` files into `%ProgramData%\RustShield\rules` and restart the engine.
+Give every rule a `severity` meta (1–10). 7 and above quarantines, lower only
+reports. See [CONTRIBUTING.md](../CONTRIBUTING.md#yara-rule-contributions).
+
+## Tests
 
 ```powershell
-cd rustshield
-cargo run --bin import_hashes -- hashes.csv
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
 ```
 
-### Test detection safely
+The tests use harmless marker strings and their own temporary rules instead of
+EICAR, because Windows Defender blocks EICAR files from being written.
 
-Create a file containing the EICAR test string (a harmless industry-standard AV test):
-
-```
-X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*
-```
-
-Drop it into `C:\Users\Public\Downloads` — RustShield detects and quarantines it within a second.
-
-## Project Structure
+## Layout
 
 ```
-rustshield/                 ← Rust engine
-├── src/
-│   ├── main.rs             Entry point
-│   ├── api.rs              Axum REST API (7878)
-│   ├── scanner.rs          3-layer detection pipeline
-│   ├── full_scan.rs        Directory + process scanning
-│   ├── watcher.rs          Real-time file monitor
-│   ├── quarantine.rs       Isolate + restore files
-│   ├── process_scan.rs     Running process enumeration (Win32)
-│   ├── yara_scanner.rs     YARA-X engine wrapper
-│   └── db.rs               SQLite (signatures, log, quarantine, exceptions)
-├── rules/                  YARA rule files
-│   ├── eicar.yar
-│   ├── ransomware.yar
-│   └── suspicious_pe.yar
-└── Cargo.toml
-
-rustshield-gui/             ← Tauri v2 + React GUI
-├── src/
-│   ├── App.tsx             Main dashboard (Home/Scan/History/Quarantine/Exceptions)
-│   └── main.tsx
-└── src-tauri/              Rust shell
+src/
+├── main.rs           Start-up: data folder, database, rules, watcher, API
+├── paths.rs          Data folder locations
+├── api.rs            Axum REST API and origin check
+├── scanner.rs        Detection pipeline
+├── full_scan.rs      Directory and running-process scans
+├── watcher.rs        Real-time file monitor
+├── quarantine.rs     Quarantine and restore
+├── process_scan.rs   Running process enumeration (Win32)
+├── yara_scanner.rs   YARA-X wrapper with bundled rules
+├── db.rs             SQLite: signatures, scan log, quarantine, exceptions
+└── bin/import_hashes.rs
+rules/                Bundled YARA rules (compiled into the binary)
 ```
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Engine | Rust 1.75+ · tokio · axum · walkdir |
-| Detection | sha2 · yara-x · rusqlite (bundled) |
-| File watch | notify (ReadDirectoryChangesW) |
-| Process scan | windows-rs (ToolHelp32 + Threading) |
-| GUI shell | Tauri v2 |
-| GUI frontend | React 18 + TypeScript + Vite 6 |
-| Data | SQLite (WAL mode) |
-
-## Versioning
-
-This project uses [Semantic Versioning](https://semver.org/):
-
-- **0.x.y** — pre-release development
-- **1.0.0** — production-ready with ML layer + network monitor
-
-See [CHANGELOG.md](CHANGELOG.md) for full version history.
-
-## License
-
-MIT — see [LICENSE](LICENSE)
