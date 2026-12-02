@@ -1,0 +1,104 @@
+name: Backfill release
+
+# Rebuilds the downloads for a release tagged before the Release workflow
+# existed (v0.1.0, v0.1.1). Those tags have no lockfiles, so dependencies
+# resolve fresh, and the manifests are stamped with the tag's version.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, e.g. v0.1.1
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  npm_config_fetch_retries: 5
+  npm_config_fetch_retry_maxtimeout: 120000
+  npm_config_fetch_timeout: 600000
+
+jobs:
+  backfill:
+    name: Build and publish ${{ inputs.tag }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: Changelog and notes from main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-branch
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Stamp the tag's version into every manifest
+        run: |
+          V="${TAG#v}"
+          sed -i "0,/^version = \".*\"/s//version = \"$V\"/" rustshield/Cargo.toml
+          sed -i "0,/^version = \".*\"/s//version = \"$V\"/" rustshield-gui/src-tauri/Cargo.toml
+          node -e "
+            const fs=require('fs');
+            for (const f of ['rustshield-gui/package.json','rustshield-gui/src-tauri/tauri.conf.json']) {
+              const j=JSON.parse(fs.readFileSync(f,'utf8')); j.version='$V';
+              fs.writeFileSync(f, JSON.stringify(j,null,2)+'\n');
+            }"
+          grep -m1 '^version' rustshield/Cargo.toml rustshield-gui/src-tauri/Cargo.toml
+        env:
+          TAG: ${{ inputs.tag }}
+
+      - name: Build engine
+        run: cargo build --release
+        working-directory: rustshield
+
+      - name: Build GUI installers
+        run: |
+          for i in 1 2 3; do npm install && break; [ "$i" = 3 ] && exit 1; echo "npm install failed, retrying in 20s"; sleep 20; done
+          npx tauri build
+        working-directory: rustshield-gui
+
+      - name: Collect release files
+        run: |
+          mkdir dist
+          cp rustshield/target/release/rustshield.exe       "dist/rustshield-engine-${TAG}-x64.exe"
+          cp rustshield/target/release/import_hashes.exe    "dist/rustshield-import-hashes-${TAG}-x64.exe"
+          cp rustshield-gui/src-tauri/target/release/bundle/msi/*.msi       dist/
+          cp rustshield-gui/src-tauri/target/release/bundle/nsis/*-setup.exe dist/
+          cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+        env:
+          TAG: ${{ inputs.tag }}
+
+      - name: Release notes from CHANGELOG
+        run: |
+          V="${TAG#v}"
+          tr -d '\r' < main-branch/CHANGELOG.md | awk -v h="## [$V]" '
+            index($0, h) == 1 {found=1; next}
+            found && index($0, "## [") == 1 {exit}
+            found {print}
+          ' > notes.md
+          test -s notes.md
+          cat notes.md
+        env:
+          TAG: ${{ inputs.tag }}
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: RustShield ${{ inputs.tag }}
+          body_path: notes.md
+          files: dist/*
+          prerelease: ${{ startsWith(inputs.tag, 'v0.') }}
+          make_latest: false
