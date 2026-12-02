@@ -10,6 +10,10 @@ on:
       tag:
         description: Existing tag to build, e.g. v0.1.1
         required: true
+      engine_only:
+        description: Skip the desktop app (for tags whose GUI does not build)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -69,6 +73,7 @@ jobs:
         working-directory: rustshield
 
       - name: Build GUI installers
+        if: ${{ !inputs.engine_only }}
         run: |
           for i in 1 2 3; do { npm ci || npm install; } && break; [ "$i" = 3 ] && exit 1; echo "npm failed, retrying in 20s"; sleep 20; done
           npx tauri build
@@ -79,11 +84,14 @@ jobs:
           mkdir dist
           cp rustshield/target/release/rustshield.exe       "dist/rustshield-engine-${TAG}-x64.exe"
           cp rustshield/target/release/import_hashes.exe    "dist/rustshield-import-hashes-${TAG}-x64.exe"
-          cp rustshield-gui/src-tauri/target/release/bundle/msi/*.msi       dist/
-          cp rustshield-gui/src-tauri/target/release/bundle/nsis/*-setup.exe dist/
+          if [ "$ENGINE_ONLY" != "true" ]; then
+            cp rustshield-gui/src-tauri/target/release/bundle/msi/*.msi       dist/
+            cp rustshield-gui/src-tauri/target/release/bundle/nsis/*-setup.exe dist/
+          fi
           cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
         env:
           TAG: ${{ inputs.tag }}
+          ENGINE_ONLY: ${{ inputs.engine_only }}
 
       - name: Release notes from CHANGELOG
         run: |
@@ -94,9 +102,15 @@ jobs:
             found {print}
           ' > notes.md
           test -s notes.md
+          if [ "$ENGINE_ONLY" = "true" ]; then
+            echo >> notes.md
+            echo '> **No desktop installer for this version.** The app at this tag does not compile' >> notes.md
+            echo '> (fixed in the next release), so only the engine and hash importer are attached.' >> notes.md
+          fi
           cat notes.md
         env:
           TAG: ${{ inputs.tag }}
+          ENGINE_ONLY: ${{ inputs.engine_only }}
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
