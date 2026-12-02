@@ -8,14 +8,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Planned
-- Layer 4: ML inference using ONNX model trained on EMBER dataset (`ort` crate)
-- Network monitor: active connection tracking via Windows IP Helper API
-- Process monitor: suspicious parent→child spawn detection via ETW/WMI
-- Windows Service wrapper for persistent background operation
-- ACL hardening on quarantine folder (deny-execute via Win32 Security API)
+### Planned for 1.1.0 and later
+- Layer 4: ML inference using an ONNX model trained on EMBER ([#1])
+- Network monitor: active connection tracking via the IP Helper API ([#2])
+- Process monitor: suspicious parent→child spawn detection via ETW/WMI ([#3])
+- Windows Service wrapper for background operation ([#4])
+- ACL hardening on the quarantine folder ([#5])
 
 ---
+
+## [1.0.0] — 2026-12-02
+
+First production release. The engine API, database schema and quarantine format
+are now stable: from here, fixes are released as 1.0.x, new features as 1.x.0,
+and breaking changes only in a new major version.
+
+### Changed
+- README rewritten for installing from releases, the data folder, the security
+  model, the versioning policy and the roadmap; the engine README documents the API
+- CONTRIBUTING documents the versioning policy and release steps
+- SECURITY lists 1.0.x as the supported line
+- Minimum Rust version is 1.87, declared in `Cargo.toml`
 
 ## [0.2.0] — 2026-12-02
 
@@ -160,7 +173,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/PrahaladVK/rustshield/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/PrahaladVK/rustshield/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/PrahaladVK/rustshield/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/PrahaladVK/rustshield/compare/v0.1.1...v0.1.2
@@ -178,3 +192,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 [#22]: https://github.com/PrahaladVK/rustshield/issues/22
 [#23]: https://github.com/PrahaladVK/rustshield/issues/23
 [#24]: https://github.com/PrahaladVK/rustshield/issues/24
+[#1]: https://github.com/PrahaladVK/rustshield/issues/1
+[#2]: https://github.com/PrahaladVK/rustshield/issues/2
+[#3]: https://github.com/PrahaladVK/rustshield/issues/3
+[#4]: https://github.com/PrahaladVK/rustshield/issues/4
+[#5]: https://github.com/PrahaladVK/rustshield/issues/5
