@@ -1,5 +1,8 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, Query, Request, State},
+    http::{header, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
 };
@@ -7,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::CorsLayer;
 
 use crate::db::{ExceptionItem, QuarantineItem, SignatureDb};
 use crate::full_scan::detect_drives;
@@ -27,6 +30,46 @@ pub struct AppState {
     pub progress: SharedProgress,
     pub last_report: SharedReport,
     pub cancel: SharedCancel,
+    /// Set while a scan runs; claimed atomically so two scans can't start at once.
+    pub scanning: Arc<AtomicBool>,
+}
+
+/// Origins allowed to call the API from a browser context: the packaged
+/// Tauri app and the Vite dev server. Requests from any other web page are
+/// refused, so a malicious site can't add exceptions or restore files.
+pub const ALLOWED_ORIGINS: &[&str] = &[
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+];
+
+pub fn origin_allowed(origin: Option<&str>) -> bool {
+    match origin {
+        None => true, // not a browser request (curl, scripts, tests)
+        Some(o) => ALLOWED_ORIGINS.iter().any(|a| a.eq_ignore_ascii_case(o)),
+    }
+}
+
+async fn origin_guard(req: Request, next: Next) -> Response {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok());
+    if !origin_allowed(origin) {
+        log::warn!("Refused API request from origin {:?}", origin);
+        return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
+    }
+    next.run(req).await
+}
+
+/// Clears the scanning flag when dropped, even if the scan panics.
+struct ScanGuard(Arc<AtomicBool>);
+impl Drop for ScanGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -124,9 +167,8 @@ struct SimpleOk {
 
 // ── Handlers ───────────────────────────────────────────────────────────
 
-async fn status_handler(State(s): State<AppState>) -> Json<StatusResponse> {
+async fn status_handler(State(_s): State<AppState>) -> Json<StatusResponse> {
     let uptime = STARTED.get().map(|t| t.elapsed().as_secs()).unwrap_or(0);
-    let _ = s.db.clone();
     Json(StatusResponse {
         status: "running".into(),
         engine_version: env!("CARGO_PKG_VERSION"),
@@ -140,20 +182,14 @@ async fn progress_handler(State(s): State<AppState>) -> Json<ScanProgress> {
     Json(lock(&s.progress).clone())
 }
 
-async fn scan_handler(
-    State(s): State<AppState>,
-    Json(req): Json<ScanRequest>,
-) -> Json<ScanResponse> {
+async fn scan_handler(State(s): State<AppState>, Json(req): Json<ScanRequest>) -> Response {
+    if s.scanning
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
     {
-        let p = lock(&s.progress);
-        if p.active {
-            return Json(ScanResponse {
-                files_scanned: 0,
-                threats_found: 0,
-                cancelled: false,
-            });
-        }
+        return (StatusCode::CONFLICT, "a scan is already running").into_response();
     }
+    let _guard = ScanGuard(s.scanning.clone());
     s.cancel.store(false, Ordering::Relaxed);
 
     // ── Determine roots ──────────────────────────────────────────────
@@ -184,7 +220,12 @@ async fn scan_handler(
                 true,
             )
         }
-        other => (vec![other.to_string()], other.to_string(), false),
+        other => {
+            if other.trim().is_empty() || !std::path::Path::new(other).exists() {
+                return (StatusCode::BAD_REQUEST, "path does not exist").into_response();
+            }
+            (vec![other.to_string()], other.to_string(), false)
+        }
     };
 
     let id_before = s.db.max_log_id().unwrap_or(0);
@@ -198,10 +239,18 @@ async fn scan_handler(
         s.cancel.clone(),
     );
     let roots_clone = roots.clone();
-    let mut summary =
-        tokio::task::spawn_blocking(move || scan_paths(&roots_clone, db1, yara1, prog1, cancel1))
-            .await
-            .unwrap();
+    let mut summary = match tokio::task::spawn_blocking(move || {
+        scan_paths(&roots_clone, db1, yara1, prog1, cancel1)
+    })
+    .await
+    {
+        Ok(summary) => summary,
+        Err(e) => {
+            log::error!("Scan task failed: {}", e);
+            lock(&s.progress).active = false;
+            return (StatusCode::INTERNAL_SERVER_ERROR, "scan failed").into_response();
+        }
+    };
 
     // ── Phase 2: running process scan (Quick scan only) ─────────────
     if include_processes && !s.cancel.load(Ordering::Relaxed) {
@@ -212,7 +261,7 @@ async fn scan_handler(
             s.cancel.clone(),
         );
         let started_copy = scan_start;
-        let (proc_files, proc_threats) = tokio::task::spawn_blocking(move || {
+        let proc_result = tokio::task::spawn_blocking(move || {
             // Re-mark as active for the process phase
             {
                 let mut p = lock(&prog2);
@@ -225,11 +274,19 @@ async fn scan_handler(
             }
             result
         })
-        .await
-        .unwrap();
+        .await;
 
-        summary.files_scanned += proc_files;
-        summary.threats_found += proc_threats;
+        match proc_result {
+            Ok((proc_files, proc_threats)) => {
+                summary.files_scanned += proc_files;
+                summary.threats_found += proc_threats;
+            }
+            Err(e) => {
+                log::error!("Process scan task failed: {}", e);
+                lock(&s.progress).active = false;
+            }
+        }
+        summary.cancelled = s.cancel.load(Ordering::Relaxed);
     }
 
     let duration = scan_start.elapsed().as_secs_f64();
@@ -258,6 +315,7 @@ async fn scan_handler(
         threats_found: summary.threats_found,
         cancelled: summary.cancelled,
     })
+    .into_response()
 }
 
 async fn cancel_scan_handler(State(s): State<AppState>) -> Json<SimpleOk> {
@@ -280,8 +338,9 @@ async fn detections_handler(
     Query(q): Query<DetectionQuery>,
 ) -> Json<DetectionsResponse> {
     let pp = q.per_page.clamp(1, 200);
+    let page = q.page.max(0);
     let items =
-        s.db.get_detections(q.page, pp)
+        s.db.get_detections(page, pp)
             .unwrap_or_default()
             .into_iter()
             .map(|(fp, h, v, ts)| Detection {
@@ -295,7 +354,7 @@ async fn detections_handler(
     Json(DetectionsResponse {
         items,
         total,
-        page: q.page,
+        page,
         per_page: pp,
     })
 }
@@ -347,6 +406,10 @@ async fn add_exception_handler(
     State(s): State<AppState>,
     Json(req): Json<AddExceptionRequest>,
 ) -> Json<SimpleOk> {
+    let has = |v: &Option<String>| v.as_deref().map(|x| !x.trim().is_empty()).unwrap_or(false);
+    if !has(&req.sha256) && !has(&req.file_path) {
+        return Json(SimpleOk { success: false });
+    }
     let ok =
         s.db.add_exception(
             req.sha256.as_deref(),
@@ -367,10 +430,14 @@ async fn remove_exception_handler(
 }
 
 pub fn build_router(state: AppState) -> Router {
+    let origins: Vec<HeaderValue> = ALLOWED_ORIGINS
+        .iter()
+        .map(|o| HeaderValue::from_static(o))
+        .collect();
     let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+        .allow_origin(origins)
+        .allow_methods([Method::GET, Method::POST, Method::DELETE])
+        .allow_headers([header::CONTENT_TYPE]);
     Router::new()
         .route("/status", get(status_handler))
         .route("/scan", post(scan_handler))
@@ -385,6 +452,23 @@ pub fn build_router(state: AppState) -> Router {
             get(exceptions_list_handler).post(add_exception_handler),
         )
         .route("/exceptions/:id", delete(remove_exception_handler))
+        .layer(middleware::from_fn(origin_guard))
         .layer(cors)
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_app_origins_are_allowed() {
+        assert!(origin_allowed(None));
+        assert!(origin_allowed(Some("http://tauri.localhost")));
+        assert!(origin_allowed(Some("tauri://localhost")));
+        assert!(origin_allowed(Some("http://localhost:1420")));
+        assert!(!origin_allowed(Some("https://evil.example")));
+        assert!(!origin_allowed(Some("http://localhost:8080")));
+        assert!(!origin_allowed(Some("null")));
+    }
 }

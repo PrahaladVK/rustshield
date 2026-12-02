@@ -273,6 +273,7 @@ export default function App() {
     startPoll();
     try{
       const r=await fetch(`${E}/scan`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path})});
+      if(!r.ok){ showToast(`Scan not started: ${await r.text()}`,false); return; }
       const res:ScanRes=await r.json(); setLastRes(res);
       const c=new Date().toLocaleString(); setLastAt(c);
       const rr=await fetch(`${E}/scan/report`); const rep:Report|null=await rr.json(); setReport(rep);

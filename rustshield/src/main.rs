@@ -52,14 +52,26 @@ async fn main() {
         progress,
         last_report,
         cancel,
+        scanning: Arc::new(AtomicBool::new(false)),
     };
     let app = api::build_router(state);
     let addr = "127.0.0.1:7878";
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .expect("port 7878 already in use");
+    let listener = match tokio::net::TcpListener::bind(addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            log::error!(
+                "Cannot listen on {} ({}). Is another RustShield engine already running?",
+                addr,
+                e
+            );
+            std::process::exit(1);
+        }
+    };
     log::info!("API ready on http://{}", addr);
-    axum::serve(listener, app).await.unwrap();
+    if let Err(e) = axum::serve(listener, app).await {
+        log::error!("API server stopped: {}", e);
+        std::process::exit(1);
+    }
 }
 
 fn seed_test_signatures(db: &SignatureDb) {
