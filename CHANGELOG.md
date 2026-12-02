@@ -16,6 +16,32 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - ACL hardening on quarantine folder (deny-execute via Win32 Security API)
 
 ---
+
+## [0.1.2] — 2026-12-02
+
+### Fixed
+- Quick scan under-counted files from the running-process phase; the report and
+  progress view now include every executable scanned ([#15])
+- YARA layer read whole files into memory; files above 64 MB are now only
+  hash-checked ([#16])
+- Path exceptions and signature lookups are now case-insensitive, as Windows
+  paths and hex hashes are ([#17])
+- Database and progress locks recover after a panicking scan thread instead of
+  breaking every later API call ([#18], part 1)
+
+### Changed
+- One version across the engine, GUI and Tauri manifests; CI checks it on every
+  release tag ([#25])
+- Release workflow now publishes the engine, the hash importer, the GUI
+  installers (MSI and setup .exe) and `SHA256SUMS.txt`, with only that version's
+  changelog notes
+- CI runs `clippy -D warnings` and checks the Tauri shell compiles
+- Engine `Cargo.lock` is committed for reproducible builds
+- Removed leftover copies of `.github/` and `CHANGELOG.md` from `rustshield/`
+
+### Added
+- Unit tests for the database, entropy calculation and PE heuristics
+
 ## [0.1.1] — 2026-07-28
 
 ### Fixed
@@ -90,6 +116,13 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/PrahaladVK/rustshield/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/PrahaladVK/rustshield/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/PrahaladVK/rustshield/releases/tag/v0.1.0
+
+[#15]: https://github.com/PrahaladVK/rustshield/issues/15
+[#16]: https://github.com/PrahaladVK/rustshield/issues/16
+[#17]: https://github.com/PrahaladVK/rustshield/issues/17
+[#18]: https://github.com/PrahaladVK/rustshield/issues/18
+[#25]: https://github.com/PrahaladVK/rustshield/issues/25

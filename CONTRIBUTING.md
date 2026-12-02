@@ -148,7 +148,7 @@ docs: update CHANGELOG with v0.1.1 entry
 ## Pull Request Process
 
 1. Ensure `cargo build`, `cargo clippy`, and `cargo fmt --check` all pass
-2. Update `rustshield/CHANGELOG.md` under `## [Unreleased]` with what you changed
+2. Update `CHANGELOG.md` under `## [Unreleased]` with what you changed
 3. Open a pull request against the `main` branch
 4. Fill in the PR description — what changed, why, and how to test it
 5. A maintainer will review within a few days
