@@ -70,7 +70,7 @@ jobs:
 
       - name: Build GUI installers
         run: |
-          for i in 1 2 3; do npm ci && break; [ "$i" = 3 ] && exit 1; echo "npm ci failed, retrying in 20s"; sleep 20; done
+          for i in 1 2 3; do { npm ci || npm install; } && break; [ "$i" = 3 ] && exit 1; echo "npm failed, retrying in 20s"; sleep 20; done
           npx tauri build
         working-directory: rustshield-gui
 
