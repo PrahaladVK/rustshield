@@ -17,6 +17,32 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.0] — 2026-12-02
+
+### Added
+- Fixed data folder `%ProgramData%\RustShield` for the database, quarantine and
+  user rules, so the engine works the same from any folder; override with the
+  `RUSTSHIELD_DATA_DIR` environment variable ([#21])
+- Bundled YARA rules are compiled into the executable; extra `.yar`/`.yara`
+  files are loaded from `%ProgramData%\RustShield\rules`
+- `/status` reports the number of loaded rule files and the data folder
+- `import_hashes` validates SHA-256 values, skips `#` comments and reports
+  skipped lines
+
+### Changed
+- YARA verdicts use each rule's `severity` meta: 7 or higher is malicious and
+  quarantined, lower is reported as suspicious only ([#24])
+- The EICAR rule's severity is 10, so EICAR still exercises the whole pipeline
+- Quarantined files are stored XOR-encoded with the `.rsq` extension; files
+  quarantined by earlier versions (`.quarantined`) still restore
+
+### Fixed
+- Quarantine works for files on any drive (copy, then delete, with rollback) ([#23])
+- RustShield no longer scans its own data folder, so quarantining a file doesn't
+  re-trigger the watcher ([#22])
+- Restore refuses to overwrite a file that now exists at the original path
+- YARA rule source files are not flagged by the rules they contain ([#24])
+
 ## [0.1.3] — 2026-12-02
 
 ### Security
@@ -134,7 +160,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/PrahaladVK/rustshield/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/PrahaladVK/rustshield/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/PrahaladVK/rustshield/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/PrahaladVK/rustshield/compare/v0.1.0...v0.1.1
@@ -147,3 +174,7 @@ Initial release — core engine and desktop GUI functional end-to-end.
 [#25]: https://github.com/PrahaladVK/rustshield/issues/25
 [#19]: https://github.com/PrahaladVK/rustshield/issues/19
 [#20]: https://github.com/PrahaladVK/rustshield/issues/20
+[#21]: https://github.com/PrahaladVK/rustshield/issues/21
+[#22]: https://github.com/PrahaladVK/rustshield/issues/22
+[#23]: https://github.com/PrahaladVK/rustshield/issues/23
+[#24]: https://github.com/PrahaladVK/rustshield/issues/24

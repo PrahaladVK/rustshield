@@ -1,6 +1,6 @@
 {
   "productName": "RustShield",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "identifier": "com.rustshield.security",
   "build": {
     "frontendDist":       "../dist",
