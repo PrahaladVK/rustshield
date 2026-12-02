@@ -70,11 +70,12 @@ jobs:
       - name: Release notes from CHANGELOG
         run: |
           V="${GITHUB_REF_NAME#v}"
-          awk -v v="$V" '
-            $0 ~ "^## \[" v "\]" {found=1; next}
-            found && /^## \[/ {exit}
+          # Plain string matching: no regex escaping to go wrong
+          tr -d '\r' < CHANGELOG.md | awk -v h="## [$V]" '
+            index($0, h) == 1 {found=1; next}
+            found && index($0, "## [") == 1 {exit}
             found {print}
-          ' CHANGELOG.md > notes.md
+          ' > notes.md
           test -s notes.md || echo "See CHANGELOG.md" > notes.md
           cat notes.md
 
