@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+env:
+  npm_config_fetch_retries: 5
+  npm_config_fetch_retry_maxtimeout: 120000
+  npm_config_fetch_timeout: 600000
+
 jobs:
   release:
     name: Build and publish
@@ -48,7 +53,7 @@ jobs:
 
       - name: Build GUI installers
         run: |
-          npm ci
+          for i in 1 2 3; do npm ci && break; [ "$i" = 3 ] && exit 1; echo "npm ci failed, retrying in 20s"; sleep 20; done
           npx tauri build
         working-directory: rustshield-gui
 
