@@ -1,79 +1,117 @@
 // yara_scanner.rs
-// YARA-X pattern scanning — the most important detection upgrade over
-// pure hash matching. YARA rules describe malware *families* (byte
-// patterns, string combinations, PE header traits) so a slightly
-// modified variant of a known trojan still gets caught even if its
-// hash doesn't match anything in the DB.
+// YARA-X pattern scanning. YARA rules describe malware *families* (byte
+// patterns, string combinations, PE header traits), so a slightly modified
+// variant of a known threat is still caught when its hash is new.
 //
-// YARA-X is VirusTotal's pure-Rust rewrite of YARA (stable June 2025).
-// Unlike the original C library it has zero non-Rust dependencies, so
-// it compiles everywhere without extra system packages.
+// The rules in `rules/` are compiled into the binary, so the release
+// executable works from any folder. Extra `.yar` / `.yara` files can be
+// dropped into `%ProgramData%\RustShield\rules` and are loaded at start-up.
+//
+// Each rule's `severity` meta (1-10) decides the verdict: 7 or higher is
+// treated as malicious and quarantined, lower values are reported as
+// suspicious only.
 
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use yara_x::{Compiler, Rules, Scanner};
+use yara_x::{Compiler, MetaValue, Rules, Scanner};
 
-/// Files larger than this are not pattern-scanned.
+/// Files larger than this are not pattern-scanned (they are still hashed).
 pub const MAX_YARA_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Severity used when a rule has no `severity` meta.
+const DEFAULT_SEVERITY: i64 = 7;
+pub const MALICIOUS_SEVERITY: i64 = 7;
+
+const BUNDLED_RULES: &[(&str, &str)] = &[
+    ("eicar.yar", include_str!("../rules/eicar.yar")),
+    ("ransomware.yar", include_str!("../rules/ransomware.yar")),
+    (
+        "suspicious_pe.yar",
+        include_str!("../rules/suspicious_pe.yar"),
+    ),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct YaraHit {
+    pub rule: String,
+    pub severity: i64,
+}
+
 pub struct YaraEngine {
-    // Rules is compiled and read-only, but yara_x::Rules may not
-    // publicly implement Sync (scanner creation borrows &Rules). Wrapping
-    // in Mutex is the safe choice and doesn't hurt throughput — SQLite is
-    // already serialized the same way.
+    // Scanner creation borrows &Rules; a Mutex keeps sharing simple and safe.
     rules: Mutex<Rules>,
+    rule_files: usize,
 }
 
 impl YaraEngine {
-    /// Compile all .yar / .yara files found in `rules_dir`.
-    /// Returns an Arc so it can be shared across the watcher thread,
-    /// the Axum runtime, and spawn_blocking closures.
-    pub fn load_from_dir(rules_dir: &str) -> anyhow::Result<Arc<Self>> {
+    /// Compile the bundled rules plus any rule files found in `extra_dir`.
+    pub fn load(extra_dir: Option<&Path>) -> anyhow::Result<Arc<Self>> {
         let mut compiler = Compiler::new();
-        let dir = Path::new(rules_dir);
         let mut loaded = 0usize;
 
-        if dir.exists() && dir.is_dir() {
+        for (name, src) in BUNDLED_RULES {
+            match compiler.add_source(*src) {
+                Ok(_) => loaded += 1,
+                Err(e) => log::warn!("YARA compile error in bundled {}: {}", name, e),
+            }
+        }
+
+        if let Some(dir) = extra_dir.filter(|d| d.is_dir()) {
             for entry in fs::read_dir(dir)? {
                 let path = entry?.path();
-                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                if ext == "yar" || ext == "yara" {
-                    match fs::read_to_string(&path) {
-                        Ok(src) => {
-                            if let Err(e) = compiler.add_source(src.as_str()) {
-                                log::warn!("YARA compile error in {:?}: {}", path, e);
-                            } else {
-                                loaded += 1;
-                                log::debug!("Loaded YARA rule file: {:?}", path);
-                            }
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if ext != "yar" && ext != "yara" {
+                    continue;
+                }
+                match fs::read_to_string(&path) {
+                    Ok(src) => match compiler.add_source(src.as_str()) {
+                        Ok(_) => {
+                            loaded += 1;
+                            log::info!("Loaded user YARA rules: {}", path.display());
                         }
-                        Err(e) => log::warn!("Could not read {:?}: {}", path, e),
-                    }
+                        Err(e) => log::warn!("YARA compile error in {}: {}", path.display(), e),
+                    },
+                    Err(e) => log::warn!("Could not read {}: {}", path.display(), e),
                 }
             }
-        } else {
-            log::warn!(
-                "YARA rules directory '{}' not found — create it and add .yar files.",
-                rules_dir
-            );
         }
 
         log::info!("YARA engine ready: {} rule file(s) loaded", loaded);
-        let rules = compiler.build();
         Ok(Arc::new(Self {
-            rules: Mutex::new(rules),
+            rules: Mutex::new(compiler.build()),
+            rule_files: loaded,
         }))
     }
 
-    /// Scan raw bytes. Returns the identifiers of every matching rule.
-    pub fn scan_bytes(&self, data: &[u8]) -> Vec<String> {
+    pub fn rule_files(&self) -> usize {
+        self.rule_files
+    }
+
+    /// Scan raw bytes. Returns every matching rule with its severity.
+    pub fn scan_bytes(&self, data: &[u8]) -> Vec<YaraHit> {
         let rules = self.rules.lock().unwrap_or_else(|e| e.into_inner());
         let mut scanner = Scanner::new(&rules);
         match scanner.scan(data) {
             Ok(results) => results
                 .matching_rules()
-                .map(|r| r.identifier().to_string())
+                .map(|r| {
+                    let severity = r
+                        .metadata()
+                        .find_map(|(k, v)| match (k, v) {
+                            ("severity", MetaValue::Integer(i)) => Some(i),
+                            _ => None,
+                        })
+                        .unwrap_or(DEFAULT_SEVERITY);
+                    YaraHit {
+                        rule: r.identifier().to_string(),
+                        severity,
+                    }
+                })
                 .collect(),
             Err(e) => {
                 log::debug!("YARA scan error: {}", e);
@@ -82,9 +120,8 @@ impl YaraEngine {
         }
     }
 
-    /// Convenience: read the file then scan it.
-    /// Files larger than `MAX_YARA_BYTES` are skipped (they are still hashed).
-    pub fn scan_file(&self, path: &Path) -> Vec<String> {
+    /// Read the file then scan it. Files above `MAX_YARA_BYTES` are skipped.
+    pub fn scan_file(&self, path: &Path) -> Vec<YaraHit> {
         match path.metadata() {
             Ok(m) if m.len() <= MAX_YARA_BYTES => {}
             _ => return vec![],
@@ -93,5 +130,27 @@ impl YaraEngine {
             Ok(data) => self.scan_bytes(&data),
             Err(_) => vec![],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_rules_compile_and_detect_eicar() {
+        let engine = YaraEngine::load(None).unwrap();
+        assert_eq!(engine.rule_files(), BUNDLED_RULES.len());
+        let eicar = br"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+        let hits = engine.scan_bytes(eicar);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rule, "EICAR_Test_File");
+        assert_eq!(hits[0].severity, 10);
+    }
+
+    #[test]
+    fn clean_bytes_have_no_hits() {
+        let engine = YaraEngine::load(None).unwrap();
+        assert!(engine.scan_bytes(b"hello world").is_empty());
     }
 }

@@ -3,7 +3,8 @@
 rule EICAR_Test_File {
     meta:
         description = "EICAR standard antivirus test file"
-        severity    = 1
+        // Handled like a real threat (quarantined) so the whole pipeline can be tested safely.
+        severity    = 10
     strings:
         $eicar = "EICAR-STANDARD-ANTIVIRUS-TEST-FILE"
     condition:

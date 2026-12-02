@@ -1,6 +1,7 @@
 mod api;
 mod db;
 mod full_scan;
+mod paths;
 mod process_scan;
 mod quarantine;
 mod scanner;
@@ -23,14 +24,39 @@ async fn main() {
     init_uptime();
     log::info!("RustShield v{} starting...", env!("CARGO_PKG_VERSION"));
 
-    let db = Arc::new(SignatureDb::open("rustshield_signatures.db").expect("failed to open DB"));
+    let data_dir = paths::data_dir();
+    if let Err(e) = std::fs::create_dir_all(&data_dir) {
+        log::error!("Cannot create data folder {}: {}", data_dir.display(), e);
+        std::process::exit(1);
+    }
+    log::info!("Data folder: {}", data_dir.display());
+
+    let db = match SignatureDb::open(paths::db_path()) {
+        Ok(db) => Arc::new(db),
+        Err(e) => {
+            log::error!(
+                "Cannot open signature database {}: {}",
+                paths::db_path().display(),
+                e
+            );
+            std::process::exit(1);
+        }
+    };
     seed_test_signatures(&db);
     log::info!("Signature database ready");
 
-    let yara = YaraEngine::load_from_dir("rules").expect("failed to load YARA rules");
+    let user_rules = paths::user_rules_dir();
+    let yara = match YaraEngine::load(Some(&user_rules)) {
+        Ok(y) => y,
+        Err(e) => {
+            log::error!("Cannot load YARA rules: {}", e);
+            std::process::exit(1);
+        }
+    };
     let progress = Arc::new(Mutex::new(ScanProgress::default()));
     let last_report = Arc::new(Mutex::new(None));
     let cancel = Arc::new(AtomicBool::new(false));
+    let scanning = Arc::new(AtomicBool::new(false));
 
     let watcher_db = db.clone();
     let watcher_yara = yara.clone();
@@ -52,7 +78,7 @@ async fn main() {
         progress,
         last_report,
         cancel,
-        scanning: Arc::new(AtomicBool::new(false)),
+        scanning,
     };
     let app = api::build_router(state);
     let addr = "127.0.0.1:7878";

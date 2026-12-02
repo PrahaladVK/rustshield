@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::db::SignatureDb;
-use crate::yara_scanner::YaraEngine;
+use crate::yara_scanner::{YaraEngine, MALICIOUS_SEVERITY};
 
 const ENTROPY_THRESHOLD: f64 = 7.4;
 const HIGH_ENTROPY_SECTION_RATIO: f64 = 0.30;
@@ -268,12 +268,34 @@ pub fn scan_file(
     }
 
     // Layer 2: YARA
-    let hits = yara.scan_file(path);
+    // YARA rule sources contain the very strings they look for; skip pattern
+    // matching for them (they are still hash-checked above and cannot run).
+    let is_rule_source = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("yar") || e.eq_ignore_ascii_case("yara"))
+        .unwrap_or(false);
+    let hits = if is_rule_source {
+        Vec::new()
+    } else {
+        yara.scan_file(path)
+    };
     if !hits.is_empty() {
+        let names = hits
+            .iter()
+            .map(|h| h.rule.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        let max = hits.iter().map(|h| h.severity).max().unwrap_or(0);
+        let verdict = if max >= MALICIOUS_SEVERITY {
+            Verdict::Malicious(format!("YARA:{}", names))
+        } else {
+            Verdict::Suspicious(format!("YARA:{}", names))
+        };
         return Ok(ScanResult {
             path: path_str,
             sha256,
-            verdict: Verdict::Malicious(format!("YARA:{}", hits.join(","))),
+            verdict,
         });
     }
 
@@ -351,5 +373,72 @@ mod tests {
             },
         ];
         assert_eq!(run_heuristics(&sections).0, 0);
+    }
+
+    // Uses harmless marker bytes and a test rule rather than EICAR, because
+    // Windows Defender blocks EICAR files from being written to disk.
+    #[test]
+    fn pipeline_layers_and_exceptions() {
+        let dir = std::env::temp_dir().join(format!("rs_scan_test_{}", std::process::id()));
+        let rules = dir.join("rules");
+        fs::create_dir_all(&rules).unwrap();
+        fs::write(rules.join("test.yar"), r#"
+            rule Test_Marker_High { meta: severity = 9 strings: $a = "RUSTSHIELD-TEST-MARKER-HIGH" condition: $a }
+            rule Test_Marker_Low  { meta: severity = 3 strings: $a = "RUSTSHIELD-TEST-MARKER-LOW"  condition: $a }
+        "#).unwrap();
+
+        let high = dir.join("high.bin");
+        let low = dir.join("low.bin");
+        let by_hash = dir.join("known.bin");
+        let clean = dir.join("notes.txt");
+        fs::write(&high, b"xx RUSTSHIELD-TEST-MARKER-HIGH xx").unwrap();
+        fs::write(&low, b"xx RUSTSHIELD-TEST-MARKER-LOW xx").unwrap();
+        fs::write(&by_hash, b"bytes whose hash is in the signature DB").unwrap();
+        fs::write(&clean, b"shopping list").unwrap();
+
+        let db = Arc::new(SignatureDb::open_in_memory().unwrap());
+        let yara = YaraEngine::load(Some(&rules)).unwrap();
+        db.add_signature(&hash_file(&by_hash).unwrap(), "Test.HashMatch", 5)
+            .unwrap();
+
+        // Layer 1: hash signature
+        let r = scan_file(&by_hash, &db, &yara).unwrap();
+        assert_eq!(r.verdict, Verdict::Malicious("Test.HashMatch".into()));
+        // Layer 2: YARA severity decides malicious vs suspicious
+        assert!(matches!(
+            scan_file(&high, &db, &yara).unwrap().verdict,
+            Verdict::Malicious(_)
+        ));
+        assert!(matches!(
+            scan_file(&low, &db, &yara).unwrap().verdict,
+            Verdict::Suspicious(_)
+        ));
+        assert_eq!(
+            scan_file(&clean, &db, &yara).unwrap().verdict,
+            Verdict::Clean
+        );
+        // Rule sources must not match themselves
+        assert_eq!(
+            scan_file(&rules.join("test.yar"), &db, &yara)
+                .unwrap()
+                .verdict,
+            Verdict::Clean
+        );
+
+        // Layer 0: exceptions by hash and by path win over detections
+        db.add_exception(Some(&r.sha256), None, "known.bin", None)
+            .unwrap();
+        assert_eq!(
+            scan_file(&by_hash, &db, &yara).unwrap().verdict,
+            Verdict::Clean
+        );
+        db.add_exception(None, Some(&high.to_string_lossy()), "high.bin", None)
+            .unwrap();
+        assert_eq!(
+            scan_file(&high, &db, &yara).unwrap().verdict,
+            Verdict::Clean
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

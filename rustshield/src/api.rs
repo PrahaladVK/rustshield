@@ -104,6 +104,8 @@ struct StatusResponse {
     uptime_secs: u64,
     watch_paths: Vec<String>,
     drives: Vec<String>,
+    yara_rule_files: usize,
+    data_dir: String,
 }
 
 #[derive(Deserialize)]
@@ -167,7 +169,7 @@ struct SimpleOk {
 
 // ── Handlers ───────────────────────────────────────────────────────────
 
-async fn status_handler(State(_s): State<AppState>) -> Json<StatusResponse> {
+async fn status_handler(State(s): State<AppState>) -> Json<StatusResponse> {
     let uptime = STARTED.get().map(|t| t.elapsed().as_secs()).unwrap_or(0);
     Json(StatusResponse {
         status: "running".into(),
@@ -175,6 +177,8 @@ async fn status_handler(State(_s): State<AppState>) -> Json<StatusResponse> {
         uptime_secs: uptime,
         watch_paths: resolve_watch_paths(),
         drives: detect_drives(),
+        yara_rule_files: s.yara.rule_files(),
+        data_dir: crate::paths::data_dir().to_string_lossy().to_string(),
     })
 }
 
