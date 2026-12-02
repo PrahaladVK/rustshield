@@ -43,6 +43,11 @@ pub struct ScanSummary {
     pub cancelled: bool,
 }
 
+/// Lock the shared progress, recovering it if a scan thread panicked.
+pub fn lock(p: &Mutex<ScanProgress>) -> std::sync::MutexGuard<'_, ScanProgress> {
+    p.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 // ── Internal helper: scan one file and log ─────────────────────────────
 
 fn process_file(
@@ -107,7 +112,7 @@ pub fn scan_paths(
     let mut threats_found = 0usize;
 
     {
-        let mut p = progress.lock().unwrap();
+        let mut p = lock(&progress);
         p.active = true;
         p.cancelled = false;
         p.phase = "dirs".into();
@@ -132,7 +137,7 @@ pub fn scan_paths(
 
         log::info!("Scanning [{}/{}]: {}", idx + 1, total_roots, root);
         {
-            let mut p = progress.lock().unwrap();
+            let mut p = lock(&progress);
             p.current_root = root.clone();
             p.current_root_index = idx + 1;
         }
@@ -145,8 +150,8 @@ pub fn scan_paths(
                 break 'outer;
             }
             process_file(path, &db, &yara, &mut files_scanned, &mut threats_found);
-            if files_scanned % 5 == 0 {
-                let mut p = progress.lock().unwrap();
+            if files_scanned.is_multiple_of(5) {
+                let mut p = lock(&progress);
                 p.files_scanned = files_scanned;
                 p.threats_found = threats_found;
                 p.elapsed_secs = started.elapsed().as_secs();
@@ -167,9 +172,9 @@ pub fn scan_paths(
                 let p = entry.path();
                 process_file(p, &db, &yara, &mut files_scanned, &mut threats_found);
 
-                if files_scanned % 5 == 0 {
+                if files_scanned.is_multiple_of(5) {
                     let elapsed = started.elapsed().as_secs();
-                    let mut prog = progress.lock().unwrap();
+                    let mut prog = lock(&progress);
                     prog.files_scanned = files_scanned;
                     prog.threats_found = threats_found;
                     prog.elapsed_secs = elapsed;
@@ -193,13 +198,15 @@ pub fn scan_running_processes(
 ) -> (usize, usize) {
     let exe_paths = crate::process_scan::get_running_executables();
 
-    {
-        let mut p = progress.lock().unwrap();
+    // Counts from the directory phase; this phase adds to them in the UI.
+    let (base_files, base_threats) = {
+        let mut p = lock(&progress);
         p.phase = "processes".into();
         p.current_root = format!("Running processes ({} executables)", exe_paths.len());
         p.current_root_index = 0;
         p.total_roots = 0; // hides drive/folder tiles in UI
-    }
+        (p.files_scanned, p.threats_found)
+    };
 
     let mut files_scanned = 0usize;
     let mut threats_found = 0usize;
@@ -211,23 +218,22 @@ pub fn scan_running_processes(
         let path = Path::new(path_str);
         process_file(path, &db, &yara, &mut files_scanned, &mut threats_found);
 
-        if files_scanned % 10 == 0 {
-            let mut p = progress.lock().unwrap();
-            p.files_scanned += files_scanned;
-            p.threats_found += threats_found;
+        if files_scanned.is_multiple_of(10) {
+            let mut p = lock(&progress);
+            p.files_scanned = base_files + files_scanned;
+            p.threats_found = base_threats + threats_found;
             p.elapsed_secs = started.elapsed().as_secs();
             p.current_file = path_str.clone();
-            files_scanned = 0;
-            threats_found = 0; // avoid double-counting
         }
     }
 
-    // Final update
     {
-        let mut p = progress.lock().unwrap();
-        p.files_scanned += files_scanned;
-        p.threats_found += threats_found;
+        let mut p = lock(&progress);
+        p.files_scanned = base_files + files_scanned;
+        p.threats_found = base_threats + threats_found;
         p.elapsed_secs = started.elapsed().as_secs();
+        p.current_file = String::new();
+        p.cancelled = cancel.load(Ordering::Relaxed);
     }
 
     (files_scanned, threats_found)
@@ -245,7 +251,7 @@ fn finish_progress(
     let was_cancelled = cancel.load(Ordering::Relaxed);
     let elapsed = started.elapsed();
     {
-        let mut p = progress.lock().unwrap();
+        let mut p = lock(progress);
         p.active = false;
         p.cancelled = was_cancelled;
         p.files_scanned = files_scanned;

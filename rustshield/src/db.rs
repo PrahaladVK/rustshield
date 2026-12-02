@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, Result};
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 #[derive(Serialize, Clone)]
 pub struct QuarantineItem {
@@ -27,8 +27,17 @@ pub struct SignatureDb {
 }
 
 impl SignatureDb {
-    pub fn open(path: &str) -> Result<Self> {
-        let conn = Connection::open(path)?;
+    pub fn open<P: AsRef<std::path::Path>>(path: P) -> Result<Self> {
+        Self::init(Connection::open(path)?)
+    }
+
+    /// In-memory database, used by tests.
+    #[allow(dead_code)]
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch("
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=NORMAL;
@@ -67,19 +76,25 @@ impl SignatureDb {
         })
     }
 
+    /// Lock the connection. A panic in another thread while it held the lock
+    /// does not corrupt SQLite, so recover the guard instead of panicking too.
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     // ── Signatures ─────────────────────────────────────────────────────
     pub fn add_signature(&self, sha256: &str, name: &str, sev: i32) -> Result<()> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         c.execute(
             "INSERT OR REPLACE INTO signatures (sha256,threat_name,severity) VALUES(?1,?2,?3)",
-            params![sha256, name, sev],
+            params![sha256.to_ascii_lowercase(), name, sev],
         )?;
         Ok(())
     }
     pub fn lookup(&self, sha256: &str) -> Result<Option<(String, i32)>> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         let mut s = c.prepare("SELECT threat_name,severity FROM signatures WHERE sha256=?1")?;
-        let mut r = s.query(params![sha256])?;
+        let mut r = s.query(params![sha256.to_ascii_lowercase()])?;
         if let Some(row) = r.next()? {
             Ok(Some((row.get(0)?, row.get(1)?)))
         } else {
@@ -89,7 +104,7 @@ impl SignatureDb {
 
     // ── Scan log ───────────────────────────────────────────────────────
     pub fn log_scan(&self, file_path: &str, sha256: &str, verdict: &str) -> Result<()> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         c.execute(
             "INSERT INTO scan_log (file_path,sha256,verdict) VALUES(?1,?2,?3)",
             params![file_path, sha256, verdict],
@@ -97,11 +112,11 @@ impl SignatureDb {
         Ok(())
     }
     pub fn max_log_id(&self) -> Result<i64> {
-        let c = self.conn.lock().unwrap();
-        Ok(c.query_row("SELECT COALESCE(MAX(id),0) FROM scan_log", [], |r| r.get(0))?)
+        let c = self.lock();
+        c.query_row("SELECT COALESCE(MAX(id),0) FROM scan_log", [], |r| r.get(0))
     }
     pub fn detections_since(&self, since_id: i64) -> Result<Vec<(String, String, String, String)>> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         let mut s = c.prepare("SELECT file_path,sha256,verdict,timestamp FROM scan_log WHERE id>?1 AND verdict!='clean' ORDER BY id ASC")?;
         s.query_map(params![since_id], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -113,7 +128,7 @@ impl SignatureDb {
         page: i64,
         per_page: i64,
     ) -> Result<Vec<(String, String, String, String)>> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         let mut s = c.prepare("SELECT file_path,sha256,verdict,timestamp FROM scan_log WHERE verdict!='clean' ORDER BY id DESC LIMIT ?1 OFFSET ?2")?;
         s.query_map(params![per_page, page * per_page], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -121,15 +136,12 @@ impl SignatureDb {
         .and_then(|r| r.collect())
     }
     pub fn count_detections(&self) -> Result<i64> {
-        let c = self.conn.lock().unwrap();
-        Ok(c.query_row(
+        let c = self.lock();
+        c.query_row(
             "SELECT COUNT(*) FROM scan_log WHERE verdict!='clean'",
             [],
             |r| r.get(0),
-        )?)
-    }
-    pub fn recent_detections(&self, limit: i64) -> Result<Vec<(String, String, String, String)>> {
-        self.get_detections(0, limit)
+        )
     }
 
     // ── Quarantine ─────────────────────────────────────────────────────
@@ -140,13 +152,13 @@ impl SignatureDb {
         original_path: &str,
         quarantine_path: &str,
     ) -> Result<i64> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         c.execute("INSERT INTO quarantine_log (sha256,threat_name,original_path,quarantine_path) VALUES(?1,?2,?3,?4)",
                   params![sha256,threat_name,original_path,quarantine_path])?;
         Ok(c.last_insert_rowid())
     }
     pub fn get_quarantine_items(&self) -> Result<Vec<QuarantineItem>> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         let mut s = c.prepare("SELECT id,sha256,threat_name,original_path,quarantine_path,quarantined_at FROM quarantine_log WHERE restored=0 ORDER BY id DESC")?;
         s.query_map([], |r| {
             Ok(QuarantineItem {
@@ -161,8 +173,8 @@ impl SignatureDb {
         .and_then(|r| r.collect())
     }
     pub fn get_quarantine_item(&self, id: i64) -> Result<Option<QuarantineItem>> {
-        let c = self.conn.lock().unwrap();
-        let mut s = c.prepare("SELECT id,sha256,threat_name,original_path,quarantine_path,quarantined_at FROM quarantine_log WHERE id=?1")?;
+        let c = self.lock();
+        let mut s = c.prepare("SELECT id,sha256,threat_name,original_path,quarantine_path,quarantined_at FROM quarantine_log WHERE id=?1 AND restored=0")?;
         let mut r = s.query(params![id])?;
         if let Some(row) = r.next()? {
             Ok(Some(QuarantineItem {
@@ -178,7 +190,7 @@ impl SignatureDb {
         }
     }
     pub fn mark_restored(&self, id: i64) -> Result<()> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         c.execute(
             "UPDATE quarantine_log SET restored=1 WHERE id=?1",
             params![id],
@@ -194,7 +206,7 @@ impl SignatureDb {
         file_name: &str,
         reason: Option<&str>,
     ) -> Result<i64> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         c.execute(
             "INSERT INTO exceptions (sha256,file_path,file_name,reason) VALUES(?1,?2,?3,?4)",
             params![sha256, file_path, file_name, reason],
@@ -202,7 +214,7 @@ impl SignatureDb {
         Ok(c.last_insert_rowid())
     }
     pub fn get_exceptions(&self) -> Result<Vec<ExceptionItem>> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         let mut s = c.prepare(
             "SELECT id,sha256,file_path,file_name,reason,added_at FROM exceptions ORDER BY id DESC",
         )?;
@@ -219,26 +231,59 @@ impl SignatureDb {
         .and_then(|r| r.collect())
     }
     pub fn remove_exception(&self, id: i64) -> Result<()> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         c.execute("DELETE FROM exceptions WHERE id=?1", params![id])?;
         Ok(())
     }
     pub fn is_path_excepted(&self, path: &str) -> Result<bool> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         let n: i64 = c.query_row(
-            "SELECT COUNT(*) FROM exceptions WHERE file_path IS NOT NULL AND file_path=?1",
-            params![path],
-            |r| r.get(0),
-        )?;
+            "SELECT COUNT(*) FROM exceptions WHERE file_path IS NOT NULL AND file_path=?1 COLLATE NOCASE",
+            params![path], |r| r.get(0))?;
         Ok(n > 0)
     }
     pub fn is_hash_excepted(&self, sha256: &str) -> Result<bool> {
-        let c = self.conn.lock().unwrap();
+        let c = self.lock();
         let n: i64 = c.query_row(
-            "SELECT COUNT(*) FROM exceptions WHERE sha256 IS NOT NULL AND sha256=?1",
+            "SELECT COUNT(*) FROM exceptions WHERE sha256 IS NOT NULL AND sha256=?1 COLLATE NOCASE",
             params![sha256],
             |r| r.get(0),
         )?;
         Ok(n > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signatures_are_case_insensitive() {
+        let db = SignatureDb::open_in_memory().unwrap();
+        db.add_signature("ABCDEF", "Test", 3).unwrap();
+        assert_eq!(db.lookup("abcdef").unwrap(), Some(("Test".into(), 3)));
+        assert_eq!(db.lookup("012345").unwrap(), None);
+    }
+
+    #[test]
+    fn exceptions_match_paths_ignoring_case() {
+        let db = SignatureDb::open_in_memory().unwrap();
+        let id = db
+            .add_exception(None, Some(r"C:\Tools\app.exe"), "app.exe", None)
+            .unwrap();
+        assert!(db.is_path_excepted(r"c:\tools\APP.EXE").unwrap());
+        db.remove_exception(id).unwrap();
+        assert!(!db.is_path_excepted(r"C:\Tools\app.exe").unwrap());
+    }
+
+    #[test]
+    fn detections_exclude_clean_results() {
+        let db = SignatureDb::open_in_memory().unwrap();
+        db.log_scan("a", "1", "clean").unwrap();
+        db.log_scan("b", "2", "malicious").unwrap();
+        db.log_scan("c", "3", "suspicious").unwrap();
+        assert_eq!(db.count_detections().unwrap(), 2);
+        assert_eq!(db.detections_since(1).unwrap().len(), 2);
+        assert_eq!(db.get_detections(0, 1).unwrap()[0].0, "c");
     }
 }

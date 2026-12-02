@@ -39,7 +39,7 @@ pub fn quarantine_file(
 pub fn restore_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Result<String> {
     let item = db
         .get_quarantine_item(quarantine_item_id)
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?
+        .map_err(|e| io::Error::other(e.to_string()))?
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Quarantine entry not found"))?;
 
     let qpath = Path::new(&item.quarantine_path);

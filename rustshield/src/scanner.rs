@@ -210,7 +210,7 @@ fn heuristic_verdict(path: &Path) -> Verdict {
         return Verdict::Clean;
     }
     let size = path.metadata().map(|m| m.len()).unwrap_or(0) as usize;
-    if size < MIN_PE_BYTES || size > MAX_PE_BYTES {
+    if !(MIN_PE_BYTES..=MAX_PE_BYTES).contains(&size) {
         return Verdict::Clean;
     }
     let data = match fs::read(path) {
@@ -283,4 +283,73 @@ pub fn scan_file(
         sha256,
         verdict: heuristic_verdict(path),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entropy_bounds() {
+        assert_eq!(shannon_entropy(&[]), 0.0);
+        assert_eq!(shannon_entropy(&[7u8; 1000]), 0.0);
+        let all: Vec<u8> = (0..=255u8).cycle().take(256 * 16).collect();
+        assert!((shannon_entropy(&all) - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn non_pe_data_has_no_sections() {
+        assert!(parse_pe_sections(b"just text").is_empty());
+        let mut fake = vec![0u8; 128];
+        fake[0] = b'M';
+        fake[1] = b'Z';
+        fake[0x3C] = 0xFF; // PE offset beyond end of buffer
+        assert!(parse_pe_sections(&fake).is_empty());
+    }
+
+    #[test]
+    fn heuristics_flag_packed_writable_code() {
+        let sections = vec![
+            PeSection {
+                name: "UPX0".into(),
+                entropy: 7.9,
+                is_executable: true,
+                is_writable: true,
+            },
+            PeSection {
+                name: "UPX1".into(),
+                entropy: 7.8,
+                is_executable: true,
+                is_writable: true,
+            },
+        ];
+        let (score, reasons) = run_heuristics(&sections);
+        assert!(score >= 5, "score was {score}");
+        assert_eq!(reasons.len(), 3);
+    }
+
+    #[test]
+    fn heuristics_ignore_normal_sections() {
+        let sections = vec![
+            PeSection {
+                name: ".text".into(),
+                entropy: 6.2,
+                is_executable: true,
+                is_writable: false,
+            },
+            PeSection {
+                name: ".rdata".into(),
+                entropy: 4.8,
+                is_executable: false,
+                is_writable: false,
+            },
+            PeSection {
+                name: ".data".into(),
+                entropy: 2.1,
+                is_executable: false,
+                is_writable: true,
+            },
+        ];
+        assert_eq!(run_heuristics(&sections).0, 0);
+    }
 }

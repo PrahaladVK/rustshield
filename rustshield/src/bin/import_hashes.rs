@@ -10,6 +10,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 
 #[path = "../db.rs"]
+#[allow(dead_code)]
 mod db;
 
 fn main() {

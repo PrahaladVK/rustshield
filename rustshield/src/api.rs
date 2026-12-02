@@ -11,7 +11,7 @@ use tower_http::cors::{Any, CorsLayer};
 
 use crate::db::{ExceptionItem, QuarantineItem, SignatureDb};
 use crate::full_scan::detect_drives;
-use crate::full_scan::{scan_paths, scan_running_processes, ScanProgress};
+use crate::full_scan::{lock, scan_paths, scan_running_processes, ScanProgress};
 use crate::quarantine::restore_file;
 use crate::watcher::resolve_watch_paths;
 use crate::yara_scanner::YaraEngine;
@@ -137,7 +137,7 @@ async fn status_handler(State(s): State<AppState>) -> Json<StatusResponse> {
 }
 
 async fn progress_handler(State(s): State<AppState>) -> Json<ScanProgress> {
-    Json(s.progress.lock().unwrap().clone())
+    Json(lock(&s.progress).clone())
 }
 
 async fn scan_handler(
@@ -145,7 +145,7 @@ async fn scan_handler(
     Json(req): Json<ScanRequest>,
 ) -> Json<ScanResponse> {
     {
-        let p = s.progress.lock().unwrap();
+        let p = lock(&s.progress);
         if p.active {
             return Json(ScanResponse {
                 files_scanned: 0,
@@ -215,12 +215,12 @@ async fn scan_handler(
         let (proc_files, proc_threats) = tokio::task::spawn_blocking(move || {
             // Re-mark as active for the process phase
             {
-                let mut p = prog2.lock().unwrap();
+                let mut p = lock(&prog2);
                 p.active = true;
             }
             let result = scan_running_processes(db2, yara2, prog2.clone(), cancel2, started_copy);
             {
-                let mut p = prog2.lock().unwrap();
+                let mut p = lock(&prog2);
                 p.active = false;
             }
             result
@@ -251,7 +251,7 @@ async fn scan_handler(
             })
             .collect(),
     };
-    *s.last_report.lock().unwrap() = Some(report);
+    *s.last_report.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
 
     Json(ScanResponse {
         files_scanned: summary.files_scanned,
@@ -267,7 +267,12 @@ async fn cancel_scan_handler(State(s): State<AppState>) -> Json<SimpleOk> {
 }
 
 async fn report_handler(State(s): State<AppState>) -> Json<Option<ScanReport>> {
-    Json(s.last_report.lock().unwrap().clone())
+    Json(
+        s.last_report
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone(),
+    )
 }
 
 async fn detections_handler(

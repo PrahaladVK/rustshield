@@ -14,6 +14,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use yara_x::{Compiler, Rules, Scanner};
 
+/// Files larger than this are not pattern-scanned.
+pub const MAX_YARA_BYTES: u64 = 64 * 1024 * 1024;
+
 pub struct YaraEngine {
     // Rules is compiled and read-only, but yara_x::Rules may not
     // publicly implement Sync (scanner creation borrows &Rules). Wrapping
@@ -65,8 +68,8 @@ impl YaraEngine {
 
     /// Scan raw bytes. Returns the identifiers of every matching rule.
     pub fn scan_bytes(&self, data: &[u8]) -> Vec<String> {
-        let rules = self.rules.lock().unwrap();
-        let mut scanner = Scanner::new(&*rules);
+        let rules = self.rules.lock().unwrap_or_else(|e| e.into_inner());
+        let mut scanner = Scanner::new(&rules);
         match scanner.scan(data) {
             Ok(results) => results
                 .matching_rules()
@@ -80,7 +83,12 @@ impl YaraEngine {
     }
 
     /// Convenience: read the file then scan it.
+    /// Files larger than `MAX_YARA_BYTES` are skipped (they are still hashed).
     pub fn scan_file(&self, path: &Path) -> Vec<String> {
+        match path.metadata() {
+            Ok(m) if m.len() <= MAX_YARA_BYTES => {}
+            _ => return vec![],
+        }
         match fs::read(path) {
             Ok(data) => self.scan_bytes(&data),
             Err(_) => vec![],
