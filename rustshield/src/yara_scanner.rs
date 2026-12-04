@@ -23,14 +23,32 @@ pub const MAX_YARA_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_SEVERITY: i64 = 7;
 pub const MALICIOUS_SEVERITY: i64 = 7;
 
-const BUNDLED_RULES: &[(&str, &str)] = &[
-    ("eicar.yar", include_str!("../rules/eicar.yar")),
-    ("ransomware.yar", include_str!("../rules/ransomware.yar")),
+/// The bundled rules, encoded by build.rs so the executable never contains
+/// the strings they search for (it would otherwise detect itself).
+const BUNDLED_RULES: &[(&str, &[u8])] = &[
+    (
+        "eicar.yar",
+        include_bytes!(concat!(env!("OUT_DIR"), "/eicar.yar.bin")),
+    ),
+    (
+        "ransomware.yar",
+        include_bytes!(concat!(env!("OUT_DIR"), "/ransomware.yar.bin")),
+    ),
     (
         "suspicious_pe.yar",
-        include_str!("../rules/suspicious_pe.yar"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/suspicious_pe.yar.bin")),
     ),
 ];
+const RULE_KEY: &[u8] = b"RustShield-rules";
+
+fn decode_rule(encoded: &[u8]) -> String {
+    let bytes: Vec<u8> = encoded
+        .iter()
+        .enumerate()
+        .map(|(i, b)| b ^ RULE_KEY[i % RULE_KEY.len()])
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct YaraHit {
@@ -50,8 +68,9 @@ impl YaraEngine {
         let mut compiler = Compiler::new();
         let mut loaded = 0usize;
 
-        for (name, src) in BUNDLED_RULES {
-            match compiler.add_source(*src) {
+        for (name, encoded) in BUNDLED_RULES {
+            let src = decode_rule(encoded);
+            match compiler.add_source(src.as_str()) {
                 Ok(_) => loaded += 1,
                 Err(e) => log::warn!("YARA compile error in bundled {}: {}", name, e),
             }
@@ -136,6 +155,18 @@ impl YaraEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_rules_are_not_stored_as_plain_text() {
+        for (name, encoded) in BUNDLED_RULES {
+            let raw = String::from_utf8_lossy(encoded);
+            assert!(!raw.contains("rule "), "{name} is stored in plain text");
+            assert!(
+                decode_rule(encoded).contains("rule "),
+                "{name} does not decode"
+            );
+        }
+    }
 
     #[test]
     fn bundled_rules_compile_and_detect_eicar() {
