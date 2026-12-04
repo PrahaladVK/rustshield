@@ -29,13 +29,19 @@ Download the latest release from the
 
 | File | What it is |
 |------|-----------|
-| `RustShield_<version>_x64-setup.exe` or `.msi` | Desktop app (installer) |
-| `rustshield-engine-v<version>-x64.exe` | Detection engine and local API |
+| `RustShield_<version>_x64-setup.exe` or `.msi` | Desktop app with protection built in (installer) |
+| `rustshield-engine-v<version>-x64.exe` | Detection engine on its own, for running without the app |
 | `rustshield-import-hashes-v<version>-x64.exe` | Imports SHA-256 signature lists |
 | `SHA256SUMS.txt` | Checksums for every file above |
 
-Start the engine first, then open the RustShield app. The app talks to the engine
-on `http://127.0.0.1:7878` and shows "engine offline" until the engine is running.
+Run the installer and open RustShield. Since 1.1.0 the installer includes the
+detection engine and the app starts it automatically, so there is nothing else to
+run. (Before 1.1.0, start the engine first; the app talks to it on
+`http://127.0.0.1:7878`.)
+
+Windows may show a SmartScreen warning ("Windows protected your PC") because the
+installer is not yet code-signed. Check the file against `SHA256SUMS.txt`, then
+choose **More info → Run anyway**.
 
 ## Detection Pipeline
 
@@ -67,6 +73,9 @@ Verdict: Clean / Suspicious / Malicious  →  Malicious files are quarantined
 | Scan report download (.txt) | 0.1.0 |
 | Local API restricted to the RustShield app | 0.1.3 |
 | Installers and SHA-256 checksums on every release | 0.1.2 |
+| Redesigned app in plain language, folder/file picker for custom scans | 1.1.0 |
+| Protection built into the installer and started automatically | 1.1.0 |
+| Real-time protection switch that pauses and resumes monitoring | 1.1.0 |
 
 ## How it stores data
 
@@ -108,7 +117,8 @@ npm ci
 npm run tauri dev
 ```
 
-Build the installers yourself with `npx tauri build` in `rustshield-gui`.
+Build the installers yourself: run `cargo build --release` in `rustshield` first
+(the installer bundles that engine), then `npx tauri build` in `rustshield-gui`.
 Engine details, the API reference and the hash importer are in
 [`rustshield/README.md`](rustshield/README.md).
 

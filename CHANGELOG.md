@@ -8,7 +8,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Planned for 1.1.0 and later
+### Planned
 - Layer 4: ML inference using an ONNX model trained on EMBER ([#1])
 - Network monitor: active connection tracking via the IP Helper API ([#2])
 - Process monitor: suspicious parent→child spawn detection via ETW/WMI ([#3])
@@ -16,6 +16,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - ACL hardening on the quarantine folder ([#5])
 
 ---
+
+## [1.1.0] — 2026-12-04
+
+### Added
+- Redesigned desktop app written for everyday users: Home, Scan, Activity,
+  Quarantine and Trusted files pages, friendly threat names, places and times,
+  and light and dark themes ([#29])
+- Choose folder / Choose file buttons for custom scans ([#29])
+- Live scan progress with a Stop button, and a saveable plain-text report ([#29])
+- Restoring a quarantined file can also mark it as trusted ([#29])
+- The installer includes the detection engine, and the app starts it
+  automatically ([#29])
+- Engine API: `GET`/`POST /protection`, and `protection_enabled` in `/status`
+
+### Fixed
+- The real-time protection switch had no effect. Turning it off now pauses
+  monitoring, and the setting is kept across restarts ([#28])
 
 ## [1.0.1] — 2026-12-04
 
@@ -184,7 +201,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/PrahaladVK/rustshield/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/PrahaladVK/rustshield/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/PrahaladVK/rustshield/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/PrahaladVK/rustshield/compare/v0.1.3...v0.2.0
@@ -206,6 +224,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 [#24]: https://github.com/PrahaladVK/rustshield/issues/24
 [#26]: https://github.com/PrahaladVK/rustshield/issues/26
 [#27]: https://github.com/PrahaladVK/rustshield/issues/27
+[#28]: https://github.com/PrahaladVK/rustshield/issues/28
+[#29]: https://github.com/PrahaladVK/rustshield/issues/29
 [#1]: https://github.com/PrahaladVK/rustshield/issues/1
 [#2]: https://github.com/PrahaladVK/rustshield/issues/2
 [#3]: https://github.com/PrahaladVK/rustshield/issues/3
