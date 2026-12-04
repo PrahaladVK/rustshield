@@ -17,6 +17,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.1] — 2026-12-04
+
+### Fixed
+- Files that only mention the antivirus test file (EICAR), such as source
+  code, patches, archives and notes, were quarantined as threats. RustShield
+  now detects only the real test file: the test string at the start of a file
+  of at most 128 bytes ([#30])
+
 ## [1.1.0] — 2026-12-04
 
 ### Added
@@ -201,7 +209,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/PrahaladVK/rustshield/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/PrahaladVK/rustshield/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/PrahaladVK/rustshield/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/PrahaladVK/rustshield/compare/v0.2.0...v1.0.0
@@ -226,6 +235,7 @@ Initial release — core engine and desktop GUI functional end-to-end.
 [#27]: https://github.com/PrahaladVK/rustshield/issues/27
 [#28]: https://github.com/PrahaladVK/rustshield/issues/28
 [#29]: https://github.com/PrahaladVK/rustshield/issues/29
+[#30]: https://github.com/PrahaladVK/rustshield/issues/30
 [#1]: https://github.com/PrahaladVK/rustshield/issues/1
 [#2]: https://github.com/PrahaladVK/rustshield/issues/2
 [#3]: https://github.com/PrahaladVK/rustshield/issues/3
