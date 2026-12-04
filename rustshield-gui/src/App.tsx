@@ -5,7 +5,7 @@ import {
 } from "./api";
 import { ago, duration, fileName, folderOf, placeLabel, plural, threatInfo, when } from "./words";
 
-const VERSION = "1.1.0";
+const VERSION = "1.1.1";
 const PAGE_SIZE = 50;
 
 type View = "home" | "scan" | "activity" | "quarantine" | "trusted";
