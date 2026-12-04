@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🛡 RustShield
+# <img src="docs/icons/shield.svg" width="36" height="36" alt="" align="center"> RustShield
 
 **Free, lightweight virus protection for Windows**
 
@@ -25,17 +25,17 @@ your computer.
 
 ## What it does
 
-- 🛡 **Protects you in real time.** New files are checked as soon as they appear.
-- 🔍 **Scans on demand.** A quick scan of the usual hiding spots and running
+- <img src="docs/icons/shield-check.svg" width="18" height="18" alt="" align="top"> **Protects you in real time.** New files are checked as soon as they appear.
+- <img src="docs/icons/scan-search.svg" width="18" height="18" alt="" align="top"> **Scans on demand.** A quick scan of the usual hiding spots and running
   programs, a full scan of every drive, or a scan of just the folder or file
   you choose.
-- 🗄 **Locks away threats.** Harmful files go to quarantine, and you can bring
+- <img src="docs/icons/archive-restore.svg" width="18" height="18" alt="" align="top"> **Locks away threats.** Harmful files go to quarantine, and you can bring
   one back if you know it's safe.
-- ✅ **Lets you trust files.** Tell RustShield to skip files you trust, so they
+- <img src="docs/icons/badge-check.svg" width="18" height="18" alt="" align="top"> **Lets you trust files.** Tell RustShield to skip files you trust, so they
   aren't flagged again.
-- 📋 **Keeps a clear history.** See what was found, when, and what was done
+- <img src="docs/icons/clipboard-list.svg" width="18" height="18" alt="" align="top"> **Keeps a clear history.** See what was found, when, and what was done
   about it, and save a report of any scan.
-- 🌗 **Light and dark mode.** It follows your Windows theme.
+- <img src="docs/icons/sun-moon.svg" width="18" height="18" alt="" align="top"> **Light and dark mode.** It follows your Windows theme.
 
 ## Install
 
