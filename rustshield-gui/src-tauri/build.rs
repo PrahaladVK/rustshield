@@ -12,7 +12,11 @@ fn main() {
 /// "protection isn't running" until the engine is started by hand).
 fn ensure_engine_binary() {
     let target = std::env::var("TARGET").unwrap_or_default();
-    let ext = if target.contains("windows") { ".exe" } else { "" };
+    let ext = if target.contains("windows") {
+        ".exe"
+    } else {
+        ""
+    };
     let dest = format!("binaries/rustshield-engine-{target}{ext}");
     let src = format!("../../rustshield/target/release/rustshield{ext}");
     println!("cargo:rerun-if-changed={src}");
@@ -26,7 +30,9 @@ fn ensure_engine_binary() {
         if fresh {
             std::fs::copy(&src, &dest).expect("copy engine binary");
         }
-    } else if std::env::var_os("CI").is_some() {
+    } else if std::env::var_os("CI").is_some()
+        && std::env::var("PROFILE").as_deref() == Ok("release")
+    {
         panic!("Engine not built: run `cargo build --release` in rustshield/ before building the installer");
     } else if !Path::new(&dest).exists() {
         println!("cargo:warning=Engine not built; bundling an empty placeholder. Run `cargo build --release` in rustshield/ first for a working installer.");
