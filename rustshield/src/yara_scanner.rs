@@ -172,11 +172,28 @@ mod tests {
     fn bundled_rules_compile_and_detect_eicar() {
         let engine = YaraEngine::load(None).unwrap();
         assert_eq!(engine.rule_files(), BUNDLED_RULES.len());
-        let eicar = br"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+        // Assembled from pieces so this source file doesn't contain the test
+        // string itself (it would otherwise be flagged when scanned).
+        let eicar = concat!(
+            r"X5O!P%@AP[4\PZX54(P^)7CC)7}$",
+            "EICAR-STANDARD-",
+            "ANTIVIRUS-TEST-FILE!$H+H*"
+        )
+        .as_bytes();
         let hits = engine.scan_bytes(eicar);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].rule, "EICAR_Test_File");
         assert_eq!(hits[0].severity, 10);
+    }
+
+    #[test]
+    fn text_that_only_mentions_the_test_file_is_not_flagged() {
+        let engine = YaraEngine::load(None).unwrap();
+        let mention = format!(
+            "// docs: the {}{} string",
+            "EICAR-STANDARD-", "ANTIVIRUS-TEST-FILE"
+        );
+        assert!(engine.scan_bytes(mention.as_bytes()).is_empty());
     }
 
     #[test]
