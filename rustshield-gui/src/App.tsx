@@ -1,742 +1,755 @@
-import { useState, useEffect, useCallback, useRef, CSSProperties } from "react";
-const E = "http://127.0.0.1:7878";
-const PER = 50;
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  api, inDesktopApp, pickPath, startService,
+  type AllowedItem, type Detection, type Progress, type QuarantineItem, type Report, type ScanResult, type Status,
+} from "./api";
+import { ago, duration, fileName, folderOf, placeLabel, plural, threatInfo, when } from "./words";
 
-// ── Types ───────────────────────────────────────────────────────────────
-interface Status   { status:string; engine_version:string; uptime_secs:number; watch_paths:string[]; drives:string[]; }
-interface Progress  { active:boolean; cancelled:boolean; phase:string; current_file:string; current_root:string; current_root_index:number; total_roots:number; files_scanned:number; threats_found:number; elapsed_secs:number; }
-interface Detection{ file_path:string; sha256:string; verdict:string; timestamp:string; }
-interface PagedDet { items:Detection[]; total:number; page:number; per_page:number; }
-interface ScanRes  { files_scanned:number; threats_found:number; cancelled:boolean; }
-interface RepDet   { file_path:string; sha256:string; verdict:string; timestamp:string; }
-interface Report   { engine_version:string; scan_path:string; files_scanned:number; threats_found:number; duration_secs:number; cancelled:boolean; detections:RepDet[]; }
-interface QItem    { id:number; sha256:string; threat_name:string; original_path:string; quarantine_path:string; quarantined_at:string; }
-interface ExcItem  { id:number; sha256?:string; file_path?:string; file_name:string; reason?:string; added_at:string; }
-type ScanType = "quick"|"full"|"custom";
-type View     = "home"|"scan"|"history"|"quarantine"|"exceptions";
+const VERSION = "1.1.0";
+const PAGE_SIZE = 50;
 
-// ── Tokens ──────────────────────────────────────────────────────────────
-const C = {
-  bg:"#08090e", panel:"#0d0f1a", card:"#111422",
-  border:"#1c1f32", line:"#181b2c",
-  accent:"#3b6ef8", accentDim:"#12205a",
-  green:"#10b981", greenDim:"#061813", greenBd:"#0d3324",
-  red:"#ef4444",   redDim:"#160909",   redBd:"#3b1212",
-  amber:"#f59e0b", amberDim:"#151005",
-  text:"#e8eaf2",  sub:"#7b80a0",      muted:"#3d425e",
+type View = "home" | "scan" | "activity" | "quarantine" | "trusted";
+type ScanKind = "quick" | "full" | "custom";
+type Tone = "good" | "warn" | "bad" | "idle";
+
+interface LastScan { at: string; label: string; files: number; threats: number; cancelled: boolean; }
+
+// ── Icons ─────────────────────────────────────────────────────────────────
+const P = {
+  shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+  shieldCheck: ["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z", "m9 12 2 2 4-4"],
+  shieldAlert: ["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z", "M12 8v4", "M12 16h.01"],
+  shieldOff: ["M19.7 14c.2-.6.3-1.3.3-2V5l-8-3-3.2 1.2", "M14.7 4.7 19 6v6c0 .8-.1 1.6-.4 2.3", "M6 6H5v6c0 6 8 10 8 10 2.3-.9 4.3-2.2 5.8-3.8", "m2 2 20 20"],
+  home: ["M3 10.5 12 3l9 7.5", "M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"],
+  search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "m21 21-4.3-4.3"],
+  zap: "M13 2 3 14h9l-1 8 10-12h-9l1-8z",
+  drive: ["M22 12H2", "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z", "M6 16h.01", "M10 16h.01"],
+  folder: "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z",
+  file: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6"],
+  clock: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 6v6l4 2"],
+  lock: ["M19 11H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2z", "M7 11V7a5 5 0 0 1 10 0v4"],
+  check: "M20 6 9 17l-5-5",
+  checkCircle: ["M22 11.08V12a10 10 0 1 1-5.93-9.14", "M22 4 12 14.01l-3-3"],
+  alert: ["M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z", "M12 9v4", "M12 17h.01"],
+  x: "M18 6 6 18M6 6l12 12",
+  download: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M7 10l5 5 5-5", "M12 15V3"],
+  undo: ["M3 7v6h6", "M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"],
+  heart: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z",
+  info: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 16v-4", "M12 8h.01"],
+  chevron: "M6 9l6 6 6-6",
 };
-
-// ── Icons ────────────────────────────────────────────────────────────────
-const Ic = ({d,size=16,color=C.sub,sw=1.6}:{d:string|string[];size?:number;color?:string;sw?:number}) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
-    {(Array.isArray(d)?d:[d]).map((p,i)=><path key={i} d={p}/>)}
-  </svg>
-);
-const I = {
-  shieldOk:  ["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z","m9 12 2 2 4-4"],
-  shieldOff: ["M19.7 14c.2-.6.3-1.3.3-2V5l-8-3-3.2 1.2","M14.7 4.7 19 6v6c0 .8-.1 1.6-.4 2.3","M6 6H5v6c0 6 8 10 8 10 2.3-.9 4.3-2.2 5.8-3.8","m2 2 20 20"],
-  shield:    "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
-  scan:      ["M3 7V5a2 2 0 0 1 2-2h2","M17 3h2a2 2 0 0 1 2 2v2","M21 17v2a2 2 0 0 1-2 2h-2","M7 21H5a2 2 0 0 1-2-2v-2","M9 12h6","M12 9v6"],
-  history:   ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8","M3 3v5h5","M12 7v5l4 2"],
-  lock:      ["M19 11H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2z","M7 11V7a5 5 0 0 1 10 0v4"],
-  list:      ["M8 6h13","M8 12h13","M8 18h13","M3 6h.01","M3 12h.01","M3 18h.01"],
-  check:     "M20 6 9 17l-5-5",
-  x:         "M18 6 6 18M6 6l12 12",
-  alert:     ["M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z","M12 9v4","M12 17h.01"],
-  folder:    "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z",
-  refresh:   ["M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8","M21 3v5h-5","M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16","M8 16H3v5"],
-  zap:       "M13 2 3 14h9l-1 8 10-12h-9l1-8z",
-  clock:     ["M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z","M12 6v6l4 2"],
-  chevDown:  "M6 9l6 6 6-6",
-  download:  ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4","M7 10l5 5 5-5","M12 15V3"],
-  trash:     ["M3 6h18","M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"],
-  undo:      ["M3 7v6h6","M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"],
-  plus:      "M12 5v14M5 12h14",
-  eye:       ["M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z","M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0"],
-  hdd:       ["M22 12H2","M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z","M6 16h.01","M10 16h.01"],
-};
-
-// ── Utilities ─────────────────────────────────────────────────────────────
-function buildReport(r:Report, started:string, completed:string): string {
-  const ln="─".repeat(60), dl="═".repeat(60);
-  const p=(s:string,w:number)=>s.padEnd(w), rp=(s:string,w:number)=>s.padStart(w);
-  const hdr = [dl,"  RUSTSHIELD SECURITY SCAN REPORT",dl,"",
-    `  ${p("Engine:",18)} ${r.engine_version}`,
-    `  ${p("Started:",18)} ${started}`,
-    `  ${p("Completed:",18)} ${completed}`,
-    `  ${p("Target:",18)} ${r.scan_path}`,
-    `  ${p("Duration:",18)} ${r.duration_secs.toFixed(1)}s`,
-    `  ${p("Status:",18)} ${r.cancelled?"Cancelled by user":"Completed"}`,
-    "",ln,"",
-    `  ${p("Files scanned:",18)} ${rp(r.files_scanned.toLocaleString(),8)}`,
-    `  ${p("Threats found:",18)} ${rp(r.threats_found.toLocaleString(),8)}`,
-    `  ${p("Clean files:",18)} ${rp((r.files_scanned-r.threats_found).toLocaleString(),8)}`,
-    "",ln,
-  ].join("\n");
-  const body = r.detections.length===0 ? "\n  No threats detected.\n" :
-    "\n  DETECTIONS\n\n"+r.detections.map((d,i)=>{
-      const fn2 = d.file_path.split(/[/\\]/).pop()??d.file_path;
-      return [`  [${i+1}] ${d.verdict.toUpperCase()}  —  ${fn2}`,
-        `      Path   : ${d.file_path}`,`      SHA256 : ${d.sha256}`,
-        `      Action : ${d.verdict==="malicious"?"Quarantined automatically":"Flagged for review"}`,
-        `      Time   : ${d.timestamp}`].join("\n");
-    }).join("\n\n")+"\n";
-  return hdr+body+[ln,`  Generated at ${completed}`,dl].join("\n");
-}
-function dlText(name:string, txt:string) {
-  const b=new Blob([txt],{type:"text/plain;charset=utf-8"}),u=URL.createObjectURL(b),a=document.createElement("a");
-  a.href=u; a.download=name; a.click(); URL.revokeObjectURL(u);
-}
-
-// ── Modal ──────────────────────────────────────────────────────────────────
-function Modal({title,body,yesLabel,noLabel,onYes,onNo,onCancel}:{title:string;body:string;yesLabel:string;noLabel:string;onYes:()=>void;onNo:()=>void;onCancel:()=>void}) {
+function Icon({ d, size = 18, stroke = 1.8 }: { d: string | string[]; size?: number; stroke?: number }) {
   return (
-    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.65)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onCancel}>
-      <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:12,padding:28,maxWidth:420,width:"90%",boxShadow:"0 20px 60px rgba(0,0,0,.5)"}} onClick={e=>e.stopPropagation()}>
-        <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
-          <div style={{width:34,height:34,borderRadius:8,background:`${C.amber}18`,border:`1px solid ${C.amber}30`,display:"flex",alignItems:"center",justifyContent:"center"}}>
-            <Ic d={I.alert} size={16} color={C.amber}/>
-          </div>
-          <div style={{fontSize:15,fontWeight:600}}>{title}</div>
-        </div>
-        <p style={{fontSize:13,color:C.sub,lineHeight:1.6,marginBottom:22}}>{body}</p>
-        <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
-          <button onClick={onCancel} style={{padding:"8px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"transparent",color:C.sub,cursor:"pointer",fontSize:12}}>Cancel</button>
-          <button onClick={onNo}    style={{padding:"8px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:C.card,color:C.text,cursor:"pointer",fontSize:12}}>{noLabel}</button>
-          <button onClick={onYes}   style={{padding:"8px 16px",borderRadius:7,border:"none",background:C.accent,color:"#fff",cursor:"pointer",fontSize:12,fontWeight:500}}>{yesLabel}</button>
-        </div>
-      </div>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {(Array.isArray(d) ? d : [d]).map((p, i) => <path key={i} d={p} />)}
+    </svg>
+  );
+}
+
+// ── Small pieces ──────────────────────────────────────────────────────────
+function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  return <button className={`switch${on ? " on" : ""}`} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />;
+}
+
+function Dialog({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <div className="dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>{children}</div>
     </div>
   );
 }
 
-// ── Small components ───────────────────────────────────────────────────────
-function Toggle({on,onChange}:{on:boolean;onChange:(v:boolean)=>void}) {
+function Empty({ icon, title, text }: { icon: string | string[]; title: string; text: string }) {
   return (
-    <button onClick={()=>onChange(!on)} style={{width:40,height:22,borderRadius:11,border:"none",cursor:"pointer",padding:0,background:on?C.green:C.muted,transition:"background .2s",position:"relative"}}>
-      <span style={{position:"absolute",top:3,left:on?21:3,width:16,height:16,borderRadius:"50%",background:"#fff",transition:"left .2s"}}/>
-    </button>
-  );
-}
-function VBadge({v}:{v:string}) {
-  const cfg = v==="malicious"?{bg:C.redDim,bd:C.redBd,c:C.red,i:I.x}
-    : v==="suspicious"?{bg:C.amberDim,bd:"#3d2a06",c:C.amber,i:I.alert}
-    : {bg:C.greenDim,bd:C.greenBd,c:C.green,i:I.check};
-  return (
-    <span style={{display:"inline-flex",alignItems:"center",gap:4,fontSize:10,padding:"2px 7px",borderRadius:4,fontWeight:600,background:cfg.bg,border:`1px solid ${cfg.bd}`,color:cfg.c}}>
-      <Ic d={cfg.i} size={9} color={cfg.c} sw={2.5}/>{v}
-    </span>
-  );
-}
-
-// ── History table ──────────────────────────────────────────────────────────
-function HistTable({items,total,loading,onMore}:{items:Detection[];total:number;loading:boolean;onMore:()=>void}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(()=>{
-    const el=ref.current; if(!el) return;
-    const obs=new IntersectionObserver(([e])=>{ if(e.isIntersecting&&!loading) onMore(); },{threshold:.1});
-    obs.observe(el); return ()=>obs.disconnect();
-  },[loading,onMore]);
-  const threats = items.filter(d=>d.verdict!=="clean");
-  const th:CSSProperties={padding:"9px 16px",textAlign:"left",fontSize:10,color:C.muted,fontWeight:500,letterSpacing:".06em",textTransform:"uppercase",borderBottom:`1px solid ${C.line}`,background:C.panel};
-  const td:CSSProperties={padding:"10px 16px",fontSize:12,borderBottom:`1px solid ${C.line}`};
-  if(!threats.length&&!loading) return <div style={{textAlign:"center",padding:"60px 0",color:C.muted,fontSize:13}}>No threats detected yet</div>;
-  return (
-    <div style={{border:`1px solid ${C.border}`,borderRadius:10,overflow:"hidden"}}>
-      <table style={{width:"100%",borderCollapse:"collapse"}}>
-        <thead><tr>
-          <th style={th}>File</th><th style={{...th,width:100}}>Verdict</th>
-          <th style={{...th,width:170}}>SHA-256</th><th style={{...th,width:140}}>Detected</th>
-        </tr></thead>
-        <tbody>{threats.map((d,i)=>(
-          <tr key={i} style={{background:i%2===1?"#0c0e18":"transparent"}}>
-            <td style={{...td,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:260}} title={d.file_path}>
-              <span style={{display:"flex",alignItems:"center",gap:6}}>
-                <Ic d={I.alert} size={11} color={d.verdict==="malicious"?C.red:C.amber}/>
-                {d.file_path.split(/[/\\]/).pop()??"—"}
-              </span>
-            </td>
-            <td style={td}><VBadge v={d.verdict}/></td>
-            <td style={{...td,fontFamily:"monospace",fontSize:10,color:C.muted}}>{d.sha256.slice(0,18)}…</td>
-            <td style={{...td,fontSize:11,color:C.muted}}>{new Date(d.timestamp).toLocaleString([],{dateStyle:"short",timeStyle:"short"})}</td>
-          </tr>
-        ))}</tbody>
-      </table>
-      <div ref={ref} style={{padding:12,textAlign:"center",color:C.muted,fontSize:12}}>
-        {loading&&"Loading…"}
-        {!loading&&threats.length<total&&(
-          <button onClick={onMore} style={{padding:"6px 16px",borderRadius:6,border:`1px solid ${C.border}`,background:C.card,color:C.sub,cursor:"pointer",fontSize:12,display:"inline-flex",alignItems:"center",gap:6}}>
-            <Ic d={I.chevDown} size={12} color={C.sub}/> Load more ({total-threats.length} remaining)
-          </button>
-        )}
-        {!loading&&threats.length>=total&&total>0&&<span>All {total} detection{total!==1?"s":""} loaded</span>}
-      </div>
+    <div className="empty">
+      <div className="empty-icon"><Icon d={icon} size={28} /></div>
+      <h3>{title}</h3>
+      <p>{text}</p>
     </div>
   );
 }
 
-// ── Main App ───────────────────────────────────────────────────────────────
+function verdictView(v: string): { tone: "bad" | "warn"; label: string; icon: string | string[] } {
+  return v === "malicious"
+    ? { tone: "bad", label: "Blocked", icon: P.shieldAlert }
+    : { tone: "warn", label: "Needs review", icon: P.alert };
+}
+
+// ── Scan report (plain text the user can save) ───────────────────────────
+function reportText(r: Report, label: string, finished: Date): string {
+  const started = new Date(finished.getTime() - r.duration_secs * 1000);
+  const line = (k: string, v: string) => `${(k + ":").padEnd(16)}${v}`;
+  const outcome = r.cancelled ? "Stopped before finishing"
+    : r.threats_found ? `${plural(r.threats_found, "threat")} found` : "No threats found";
+  const out = [
+    "RustShield scan report", "======================", "",
+    line("Scan", label),
+    line("Started", started.toLocaleString()),
+    line("Finished", finished.toLocaleString()),
+    line("Time taken", duration(r.duration_secs)),
+    line("Result", outcome),
+    line("Files checked", r.files_scanned.toLocaleString()),
+    "",
+  ];
+  if (r.detections.length) {
+    out.push("What was found", "--------------");
+    r.detections.forEach((d, i) => {
+      out.push(
+        `${i + 1}. ${fileName(d.file_path)}`,
+        `   Location: ${d.file_path}`,
+        `   Status:   ${d.verdict === "malicious" ? "Moved to quarantine" : "Needs review (looks unusual, but isn't a known threat)"}`,
+        `   Found:    ${new Date(d.timestamp).toLocaleString()}`, "",
+      );
+    });
+  } else out.push("Nothing harmful was found.", "");
+  out.push(`RustShield ${VERSION}`);
+  return out.join("\r\n");
+}
+function saveText(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function loadLastScan(): LastScan | null {
+  try { return JSON.parse(localStorage.getItem("lastScan") ?? "null"); } catch { return null; }
+}
+
+// ══════════════════════════════════════════════════════════════════════════
 export default function App() {
-  const [view,      setView]      = useState<View>("home");
-  const [status,    setStatus]    = useState<Status|null>(null);
-  const [offline,   setOffline]   = useState(false);
-  const [rtpOn,     setRtpOn]     = useState(true);
-  const [showPaths, setShowPaths] = useState(false);
+  const [view, setView] = useState<View>("home");
+  const [status, setStatus] = useState<Status | null>(null);
+  const [online, setOnline] = useState<boolean | null>(null);
+  const [starting, setStarting] = useState(false);
 
-  const [dets,      setDets]      = useState<Detection[]>([]);
-  const [detTotal,  setDetTotal]  = useState(0);
-  const [detPage,   setDetPage]   = useState(0);
-  const [detLoad,   setDetLoad]   = useState(false);
+  const [activity, setActivity] = useState<Detection[]>([]);
+  const [activityTotal, setActivityTotal] = useState(0);
+  const [activityPage, setActivityPage] = useState(0);
+  const [quarantine, setQuarantine] = useState<QuarantineItem[]>([]);
+  const [trusted, setTrusted] = useState<AllowedItem[]>([]);
 
-  const [scanType,  setScanType]  = useState<ScanType>("quick");
-  const [custPath,  setCustPath]  = useState("C:\\Users\\");
-  const [scanning,  setScanning]  = useState(false);
-  const [progress,  setProgress]  = useState<Progress|null>(null);
-  const [lastRes,   setLastRes]   = useState<ScanRes|null>(null);
-  const [lastAt,    setLastAt]    = useState<string|null>(null);
-  const [startedAt, setStartedAt] = useState("");
-  const [report,    setReport]    = useState<Report|null>(null);
+  const [kind, setKind] = useState<ScanKind>("quick");
+  const [target, setTarget] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [result, setResult] = useState<{ res: ScanResult; report: Report | null; label: string; at: Date } | null>(null);
+  const [lastScan, setLastScan] = useState<LastScan | null>(loadLastScan);
 
-  const [qItems,    setQItems]    = useState<QItem[]>([]);
-  const [excItems,  setExcItems]  = useState<ExcItem[]>([]);
-  const [modal,     setModal]     = useState<{item:QItem}|null>(null);
-  const [toast,     setToast]     = useState<{msg:string;ok:boolean}|null>(null);
+  const [toasts, setToasts] = useState<{ id: number; text: string; bad?: boolean }[]>([]);
+  const toast = useCallback((text: string, bad = false) => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t, { id, text, bad }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4000);
+  }, []);
 
-  const pollRef = useRef<ReturnType<typeof setInterval>|null>(null);
-  const showToast = (msg:string, ok=true) => { setToast({msg,ok}); setTimeout(()=>setToast(null),3500); };
+  // ── Data ────────────────────────────────────────────────────────────────
+  const refreshStatus = useCallback(async () => {
+    try { setStatus(await api.status()); setOnline(true); }
+    catch { setOnline(false); }
+  }, []);
+  const refreshActivity = useCallback(async () => {
+    try {
+      const p = await api.detections(0, PAGE_SIZE);
+      setActivity(p.items); setActivityTotal(p.total); setActivityPage(0);
+    } catch { /* shown as offline */ }
+  }, []);
+  const refreshQuarantine = useCallback(async () => {
+    try { setQuarantine(await api.quarantine()); } catch { /* offline */ }
+  }, []);
+  const refreshTrusted = useCallback(async () => {
+    try { setTrusted(await api.allowed()); } catch { /* offline */ }
+  }, []);
+  const refreshAll = useCallback(() => {
+    refreshStatus(); refreshActivity(); refreshQuarantine(); refreshTrusted();
+  }, [refreshStatus, refreshActivity, refreshQuarantine, refreshTrusted]);
 
-  // drive letters from status
-  const drives    = status?.drives??[];
-  const watchPaths= status?.watch_paths??[];
-  const online    = !offline&&status?.status==="running";
-  const malCount  = dets.filter(d=>d.verdict==="malicious").length;
-  const suspCount = dets.filter(d=>d.verdict==="suspicious").length;
-  const curFile   = progress?.current_file?.split(/[/\\]/).pop()??"";
+  useEffect(() => {
+    refreshAll();
+    const a = setInterval(refreshStatus, 4000);
+    const b = setInterval(() => { refreshActivity(); refreshQuarantine(); }, 15000);
+    return () => { clearInterval(a); clearInterval(b); };
+  }, [refreshAll, refreshStatus, refreshActivity, refreshQuarantine]);
 
-  // Scan presets — sub-label for "full" is derived inside component where drives is available
-  const presets = [
-    {id:"quick" as ScanType, label:"Quick scan", sub:watchPaths.length ? `${watchPaths.length} key locations` : "User folders", path:"__QUICK__"},
-    {id:"full"  as ScanType, label:"Full scan",  sub: drives.length ? drives.join(", ") : "All detected drives", path:"__FULL__"},
-    {id:"custom"as ScanType, label:"Custom",     sub:"Choose a folder",       path:""},
-  ];
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (online && wasOnline.current === false) refreshAll();
+    wasOnline.current = online;
+  }, [online, refreshAll]);
 
-  // ── Fetchers ─────────────────────────────────────────────────────────────
-  const fetchStatus = useCallback(async()=>{
-    try{ const r=await fetch(`${E}/status`); setStatus(await r.json()); setOffline(false); }
-    catch{ setOffline(true); }
-  },[]);
-
-  const fetchDetsPage = useCallback(async(page:number, append=false)=>{
-    setDetLoad(true);
-    try{
-      const r=await fetch(`${E}/detections?page=${page}&per_page=${PER}`);
-      const d:PagedDet=await r.json();
-      setDets(p=>append?[...p,...d.items]:d.items); setDetTotal(d.total); setDetPage(page);
-    }catch{}finally{ setDetLoad(false); }
-  },[]);
-
-  const fetchQuarantine = useCallback(async()=>{
-    try{ const r=await fetch(`${E}/quarantine`); setQItems(await r.json()); }catch{}
-  },[]);
-
-  const fetchExceptions = useCallback(async()=>{
-    try{ const r=await fetch(`${E}/exceptions`); setExcItems(await r.json()); }catch{}
-  },[]);
-
-  useEffect(()=>{
-    fetchStatus(); fetchDetsPage(0); fetchQuarantine(); fetchExceptions();
-    const a=setInterval(fetchStatus,5000);
-    const b=setInterval(()=>fetchDetsPage(0),15000);
-    return()=>{ clearInterval(a); clearInterval(b); };
-  },[fetchStatus,fetchDetsPage,fetchQuarantine,fetchExceptions]);
-
-  const loadMore = useCallback(()=>{
-    if(!detLoad&&dets.filter(d=>d.verdict!=="clean").length<detTotal) fetchDetsPage(detPage+1,true);
-  },[detLoad,dets,detTotal,detPage,fetchDetsPage]);
-
-  // ── Scan ──────────────────────────────────────────────────────────────────
-  const startPoll = () => {
-    if(pollRef.current) clearInterval(pollRef.current);
-    pollRef.current = setInterval(async()=>{
-      try{
-        const r=await fetch(`${E}/scan/progress`); const p:Progress=await r.json(); setProgress(p);
-        if(!p.active){ clearInterval(pollRef.current!); pollRef.current=null; }
-      }catch{}
-    },300);
+  const loadMoreActivity = async () => {
+    try {
+      const p = await api.detections(activityPage + 1, PAGE_SIZE);
+      setActivity((a) => [...a, ...p.items]); setActivityTotal(p.total); setActivityPage(activityPage + 1);
+    } catch { toast("Couldn't load more activity.", true); }
   };
 
-  const handleScan = async() => {
-    const preset = presets.find(p=>p.id===scanType)!;
-    const path   = scanType==="custom" ? custPath : preset.path;
-    const s = new Date().toLocaleString();
-    setStartedAt(s); setScanning(true); setProgress(null); setLastRes(null); setReport(null);
-    startPoll();
-    try{
-      const r=await fetch(`${E}/scan`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path})});
-      if(!r.ok){ showToast(`Scan not started: ${await r.text()}`,false); return; }
-      const res:ScanRes=await r.json(); setLastRes(res);
-      const c=new Date().toLocaleString(); setLastAt(c);
-      const rr=await fetch(`${E}/scan/report`); const rep:Report|null=await rr.json(); setReport(rep);
-      fetchDetsPage(0); fetchQuarantine();
-    }catch{}
-    finally{ setScanning(false); }
+  // ── Protection ──────────────────────────────────────────────────────────
+  const protectionOn = status?.protection_enabled ?? true;
+  const setProtection = async (on: boolean) => {
+    try {
+      await api.setProtection(on);
+      await refreshStatus();
+      toast(on ? "Real-time protection is on." : "Real-time protection is off. Turn it back on soon.");
+    } catch { toast("Couldn't change real-time protection. Try again.", true); }
+  };
+  const startProtection = async () => {
+    setStarting(true);
+    try {
+      await startService();
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        try { await api.status(); break; } catch { /* still starting */ }
+      }
+      await refreshStatus();
+    } catch (e) { toast(String(e), true); }
+    finally { setStarting(false); }
   };
 
-  const handleCancel = async() => {
-    try{ await fetch(`${E}/scan/cancel`,{method:"POST"}); }catch{}
-    if(pollRef.current){ clearInterval(pollRef.current); pollRef.current=null; }
-    setScanning(false);
+  // ── Scanning ────────────────────────────────────────────────────────────
+  const poll = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopPolling = () => { if (poll.current) clearInterval(poll.current); poll.current = null; };
+  useEffect(() => stopPolling, []);
+
+  const scanLabel = (k: ScanKind, t: string) =>
+    k === "quick" ? "Quick scan" : k === "full" ? "Full scan" : `Scan of “${fileName(t.trim()) || t}”`;
+
+  const runScan = async (k: ScanKind, path = target) => {
+    if (k === "custom" && !path.trim()) { toast("Choose a folder or file to scan first.", true); return; }
+    const label = scanLabel(k, path);
+    setKind(k); setView("scan"); setScanning(true); setProgress(null); setResult(null);
+    stopPolling();
+    poll.current = setInterval(async () => {
+      try { setProgress(await api.progress()); } catch { /* keep last */ }
+    }, 400);
+    try {
+      const res = await api.scan(k === "quick" ? "__QUICK__" : k === "full" ? "__FULL__" : path.trim());
+      const report = await api.report().catch(() => null);
+      const at = new Date();
+      setResult({ res, report, label, at });
+      const ls: LastScan = { at: at.toISOString(), label, files: res.files_scanned, threats: res.threats_found, cancelled: res.cancelled };
+      setLastScan(ls);
+      try { localStorage.setItem("lastScan", JSON.stringify(ls)); } catch { /* not saved */ }
+      refreshActivity(); refreshQuarantine();
+    } catch (e) {
+      const msg = String(e instanceof Error ? e.message : e);
+      toast(/already running/i.test(msg) ? "A scan is already running."
+        : /not exist|not found|bad path|400/i.test(msg) ? "That folder or file couldn't be found."
+        : "The scan couldn't start. Make sure protection is running.", true);
+    } finally {
+      stopPolling(); setScanning(false); setProgress(null);
+    }
+  };
+  const stopScan = async () => { try { await api.cancel(); } catch { /* ignore */ } };
+
+  const browse = async (what: "folder" | "file") => {
+    try {
+      const p = await pickPath(what);
+      if (p) { setTarget(p); setKind("custom"); }
+    } catch { toast("Couldn't open the file picker.", true); }
   };
 
-  // ── Quarantine & exceptions ───────────────────────────────────────────────
-  const handleRestore = async(item:QItem, addException:boolean) => {
-    setModal(null);
-    try{
-      const r=await fetch(`${E}/quarantine/restore`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:item.id,add_exception:addException})});
-      const res=await r.json();
-      if(res.success){ showToast(`Restored: ${item.original_path.split(/[/\\]/).pop()}`); if(addException) showToast("Added to exceptions"); fetchQuarantine(); fetchExceptions(); }
-      else showToast(`Restore failed: ${res.message}`,false);
-    }catch{ showToast("Restore failed",false); }
+  // ── Quarantine & trusted files ─────────────────────────────────────────
+  const [restoring, setRestoring] = useState<QuarantineItem | null>(null);
+  const [trustAfterRestore, setTrustAfterRestore] = useState(false);
+  const doRestore = async () => {
+    const item = restoring; if (!item) return;
+    setRestoring(null);
+    try {
+      const r = await api.restore(item.id, trustAfterRestore);
+      if (r.success) {
+        toast(`${fileName(item.original_path)} was put back where it was.`);
+        refreshQuarantine(); refreshTrusted();
+      } else toast(/exist/i.test(r.message ?? "") ? "A file with that name is already there, so it wasn't replaced." : "The file couldn't be restored.", true);
+    } catch { toast("The file couldn't be restored.", true); }
   };
 
-  const handleAddException = async(item:QItem) => {
-    const fname=item.original_path.split(/[/\\]/).pop()??"";
-    try{
-      await fetch(`${E}/exceptions`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sha256:item.sha256,file_path:item.original_path,file_name:fname,reason:"Added manually by user"})});
-      showToast("Added to exceptions"); fetchExceptions();
-    }catch{ showToast("Failed to add exception",false); }
+  const [trusting, setTrusting] = useState<Detection | null>(null);
+  const doTrust = async () => {
+    const d = trusting; if (!d) return;
+    setTrusting(null);
+    try {
+      await api.allow({ sha256: d.sha256, file_path: d.file_path, file_name: fileName(d.file_path), reason: "Trusted from Activity" });
+      toast(`RustShield will no longer flag ${fileName(d.file_path)}.`);
+      refreshTrusted();
+    } catch { toast("Couldn't trust that file. Try again.", true); }
+  };
+  const untrust = async (item: AllowedItem) => {
+    try { await api.disallow(item.id); toast(`${item.file_name} will be checked again.`); refreshTrusted(); }
+    catch { toast("Couldn't change that. Try again.", true); }
   };
 
-  const handleRemoveException = async(id:number) => {
-    try{ await fetch(`${E}/exceptions/${id}`,{method:"DELETE"}); fetchExceptions(); showToast("Exception removed"); }
-    catch{ showToast("Failed to remove exception",false); }
-  };
+  // ── Overall state ──────────────────────────────────────────────────────
+  const tone: Tone = online === null ? "idle" : !online ? "bad" : !protectionOn ? "warn" : "good";
+  const stateLabel = { idle: "Checking…", bad: "Not protected", warn: "Partly protected", good: "Protected" }[tone];
 
-  // ── Table cell styles ─────────────────────────────────────────────────────
-  const hdrSt:CSSProperties = {padding:"9px 16px",textAlign:"left",fontSize:10,color:C.muted,fontWeight:500,letterSpacing:".06em",textTransform:"uppercase",borderBottom:`1px solid ${C.line}`,background:C.panel};
-  const cellSt:CSSProperties= {padding:"10px 16px",fontSize:12,borderBottom:`1px solid ${C.line}`};
-
-  // ── Nav ───────────────────────────────────────────────────────────────────
-  const nav = [
-    {id:"home"       as View, label:"Home",      d:I.shield,  badge:undefined as number|undefined},
-    {id:"scan"       as View, label:"Scan",      d:I.scan,    badge:undefined},
-    {id:"history"    as View, label:"History",   d:I.history, badge:detTotal||undefined},
-    {id:"quarantine" as View, label:"Quarantine",d:I.lock,    badge:qItems.length||undefined},
-    {id:"exceptions" as View, label:"Exceptions",d:I.list,    badge:excItems.length||undefined},
+  const nav: { id: View; label: string; icon: string | string[]; count?: number; live?: boolean }[] = [
+    { id: "home", label: "Home", icon: P.home },
+    { id: "scan", label: "Scan", icon: P.search, live: scanning },
+    { id: "activity", label: "Activity", icon: P.clock },
+    { id: "quarantine", label: "Quarantine", icon: P.lock, count: quarantine.length },
+    { id: "trusted", label: "Trusted files", icon: P.heart },
   ];
 
   return (
-    <div style={{display:"flex",height:"100vh",background:C.bg,color:C.text,fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",fontSize:14}}>
-
-      {/* Modal */}
-      {modal&&<Modal
-        title="Restore quarantined file"
-        body={`"${modal.item.original_path.split(/[/\\]/).pop()}" was quarantined as "${modal.item.threat_name}". Would you also like to add it to exceptions so it won't be flagged again?`}
-        yesLabel="Restore + add exception"
-        noLabel="Just restore"
-        onYes={()=>handleRestore(modal.item,true)}
-        onNo={()=>handleRestore(modal.item,false)}
-        onCancel={()=>setModal(null)}
-      />}
-
-      {/* Toast */}
-      {toast&&(
-        <div style={{position:"fixed",bottom:24,right:24,zIndex:999,padding:"10px 18px",borderRadius:8,fontSize:13,fontWeight:500,background:toast.ok?C.greenDim:C.redDim,border:`1px solid ${toast.ok?C.greenBd:C.redBd}`,color:toast.ok?C.green:C.red,boxShadow:"0 8px 24px rgba(0,0,0,.4)"}}>
-          {toast.msg}
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark"><Icon d={P.shield} size={18} stroke={2.2} /></div>
+          <div className="brand-name">RustShield</div>
         </div>
-      )}
-
-      {/* ── Sidebar ── */}
-      <aside style={{width:210,background:C.panel,borderRight:`1px solid ${C.border}`,display:"flex",flexDirection:"column",flexShrink:0}}>
-        <div style={{padding:"20px 18px 16px",borderBottom:`1px solid ${C.line}`}}>
-          <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:10}}>
-            <div style={{width:32,height:32,borderRadius:8,background:`linear-gradient(135deg,${C.accent},#1e4fd9)`,display:"flex",alignItems:"center",justifyContent:"center"}}>
-              <Ic d={I.shield} size={16} color="#fff" sw={2}/>
-            </div>
-            <div>
-              <div style={{fontWeight:600,fontSize:14}}>RustShield</div>
-              {status&&<div style={{fontSize:10,color:C.muted}}>v{status.engine_version}</div>}
-            </div>
-          </div>
-          <div style={{display:"flex",alignItems:"center",gap:6,fontSize:11}}>
-            <span style={{width:6,height:6,borderRadius:"50%",background:online?C.green:C.red,boxShadow:`0 0 6px ${online?C.green:C.red}`}}/>
-            <span style={{color:online?C.green:C.red}}>{online?"Engine running":"Offline"}</span>
-          </div>
-        </div>
-
-        <nav style={{flex:1,padding:"8px 8px",overflowY:"auto"}}>
-          {nav.map(n=>{const a=view===n.id; return(
-            <button key={n.id} onClick={()=>setView(n.id)} style={{display:"flex",alignItems:"center",gap:9,width:"100%",padding:"9px 11px",border:"none",cursor:"pointer",borderRadius:7,marginBottom:2,fontSize:13,fontWeight:a?500:400,background:a?`${C.accent}18`:"transparent",color:a?C.accent:C.sub}}>
-              <Ic d={n.d} size={14} color={a?C.accent:C.sub} sw={a?2:1.6}/>
+        <nav className="nav" aria-label="Main">
+          {nav.map((n) => (
+            <button key={n.id} className={`nav-item${view === n.id ? " active" : ""}`} onClick={() => setView(n.id)} aria-current={view === n.id ? "page" : undefined}>
+              <Icon d={n.icon} />
               {n.label}
-              {n.badge&&n.badge>0&&<span style={{marginLeft:"auto",fontSize:10,background:`${C.accent}22`,color:C.accent,padding:"1px 6px",borderRadius:10}}>{n.badge}</span>}
+              {n.live ? <span className="nav-live" title="Scan in progress" /> : n.count ? <span className="nav-count">{n.count}</span> : null}
             </button>
-          );})}
+          ))}
         </nav>
-
-        <div style={{padding:"12px 18px",borderTop:`1px solid ${C.line}`,fontSize:10,color:C.muted,lineHeight:1.7}}>
-          <span style={{color:`${C.accent}80`}}>Rust · YARA-X · Tauri v2</span>
+        <div className="sidebar-foot">
+          <div className="foot-state"><span className={`dot ${tone}`} />{stateLabel}</div>
+          <div className="foot-version">Version {VERSION}</div>
         </div>
       </aside>
 
-      {/* ── Main ── */}
-      <main style={{flex:1,overflowY:"auto",padding:"28px 32px"}}>
-
-        {/* HOME */}
-        {view==="home"&&(
-          <div style={{display:"flex",flexDirection:"column",gap:14}}>
-            {/* Status banner */}
-            <div style={{padding:"20px 24px",borderRadius:12,background:online&&rtpOn?C.greenDim:C.redDim,border:`1px solid ${online&&rtpOn?C.greenBd:C.redBd}`,display:"flex",alignItems:"center",gap:16}}>
-              <div style={{width:44,height:44,borderRadius:10,background:`${online&&rtpOn?C.green:C.red}18`,border:`1px solid ${online&&rtpOn?C.greenBd:C.redBd}`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
-                <Ic d={online&&rtpOn?I.shieldOk:I.shieldOff} size={22} color={online&&rtpOn?C.green:C.red} sw={1.6}/>
-              </div>
-              <div style={{flex:1}}>
-                <div style={{fontSize:16,fontWeight:600,color:online&&rtpOn?C.green:C.red,marginBottom:2}}>
-                  {online&&rtpOn?"Your device is protected":!online?"Engine is offline":"Real-time protection paused"}
-                </div>
-                <div style={{fontSize:12,color:C.sub}}>
-                  {online&&rtpOn?`Monitoring ${watchPaths.length} system location${watchPaths.length!==1?"s":""} · hash + YARA-X + PE heuristics`:!online?"Run: cd rustshield && cargo run":"Enable real-time protection below"}
-                </div>
-              </div>
-              <button onClick={()=>setView("scan")} style={{padding:"8px 18px",borderRadius:7,border:"none",background:C.accent,color:"#fff",cursor:"pointer",fontSize:12,fontWeight:500,flexShrink:0}}>Scan now</button>
-            </div>
-
-            {/* Cards */}
-            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-              {/* RTP card */}
-              <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:10,padding:18}}>
-                <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}>
-                  <div style={{display:"flex",alignItems:"center",gap:8}}><Ic d={I.zap} size={14} color={rtpOn?C.accent:C.muted}/><span style={{fontSize:13,fontWeight:500}}>Real-time protection</span></div>
-                  <Toggle on={rtpOn} onChange={setRtpOn}/>
-                </div>
-                {watchPaths.length>0?(
-                  <div>
-                    <div style={{fontSize:11,color:C.sub,marginBottom:6}}>Monitoring {watchPaths.length} location{watchPaths.length!==1?"s":""}</div>
-                    <button onClick={()=>setShowPaths(p=>!p)} style={{display:"flex",alignItems:"center",gap:4,fontSize:10,color:C.accent,background:"none",border:"none",cursor:"pointer",padding:0}}>
-                      <Ic d={I.eye} size={11} color={C.accent}/>{showPaths?"Hide paths":"Show paths"}
-                    </button>
-                    {showPaths&&(
-                      <div style={{marginTop:8,borderRadius:6,background:C.bg,border:`1px solid ${C.border}`,padding:"6px 10px",maxHeight:120,overflowY:"auto"}}>
-                        {watchPaths.map((p,i)=><div key={i} style={{fontSize:10,color:C.muted,fontFamily:"monospace",padding:"2px 0",borderBottom:i<watchPaths.length-1?`1px solid ${C.line}`:"none"}}>{p}</div>)}
-                      </div>
-                    )}
-                  </div>
-                ):(
-                  <div style={{fontSize:11,color:C.muted}}>{rtpOn?"No watchable paths found":"Monitoring paused"}</div>
-                )}
-              </div>
-
-              {/* Last scan card */}
-              <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:10,padding:18}}>
-                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}><Ic d={I.clock} size={14} color={C.muted}/><span style={{fontSize:13,fontWeight:500}}>Last scan</span></div>
-                {lastRes?(
-                  <>
-                    <div style={{fontSize:12,fontWeight:500,color:lastRes.cancelled?C.amber:lastRes.threats_found>0?C.red:C.green,marginBottom:2}}>
-                      {lastRes.cancelled?`Cancelled — ${lastRes.threats_found} threat(s) found`:lastRes.threats_found>0?`${lastRes.threats_found} threat(s) found`:"No threats found"}
-                    </div>
-                    <div style={{fontSize:11,color:C.sub,marginBottom:10}}>{lastAt} · {lastRes.files_scanned.toLocaleString()} files</div>
-                    {report&&<button onClick={()=>dlText(`rustshield-${Date.now()}.txt`,buildReport(report,startedAt,lastAt??""))} style={{display:"flex",alignItems:"center",gap:6,padding:"6px 12px",borderRadius:6,border:`1px solid ${C.border}`,background:C.bg,color:C.sub,cursor:"pointer",fontSize:11}}>
-                      <Ic d={I.download} size={12} color={C.sub}/> Download report
-                    </button>}
-                  </>
-                ):(
-                  <div style={{fontSize:11,color:C.sub}}>No scan run yet</div>
-                )}
-              </div>
-            </div>
-
-            {/* Stats */}
-            <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:12}}>
-              {[{l:"Total detections",v:detTotal,c:C.accent},{l:"Malicious quarantined",v:malCount,c:C.red},{l:"Suspicious flagged",v:suspCount,c:C.amber}].map(s=>(
-                <div key={s.l} style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:10,padding:"16px 18px"}}>
-                  <div style={{fontSize:28,fontWeight:700,color:s.c}}>{s.v}</div>
-                  <div style={{fontSize:11,color:C.sub,marginTop:3}}>{s.l}</div>
-                </div>
-              ))}
-            </div>
-
-            {/* Recent threats */}
-            {dets.filter(d=>d.verdict!=="clean").slice(0,3).length>0&&(
-              <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:10}}>
-                <div style={{padding:"12px 16px",borderBottom:`1px solid ${C.line}`,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                  <span style={{fontSize:12,fontWeight:500}}>Recent threats</span>
-                  <button onClick={()=>setView("history")} style={{fontSize:11,color:C.accent,background:"none",border:"none",cursor:"pointer"}}>See all</button>
-                </div>
-                {dets.filter(d=>d.verdict!=="clean").slice(0,3).map((d,i,a)=>(
-                  <div key={i} style={{padding:"10px 16px",borderBottom:i<a.length-1?`1px solid ${C.line}`:"none",display:"flex",alignItems:"center",gap:12}}>
-                    <Ic d={I.alert} size={12} color={d.verdict==="malicious"?C.red:C.amber}/>
-                    <span style={{flex:1,fontSize:12,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{d.file_path.split(/[/\\]/).pop()}</span>
-                    <VBadge v={d.verdict}/>
-                    <span style={{fontSize:10,color:C.muted,minWidth:80,textAlign:"right"}}>{new Date(d.timestamp).toLocaleDateString()}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+      <main className="main">
+        {view === "home" && (
+          <HomeView
+            tone={tone} online={online} protectionOn={protectionOn} starting={starting} status={status}
+            lastScan={lastScan} scanning={scanning} activity={activity} quarantineCount={quarantine.length}
+            onStart={startProtection} onProtection={setProtection} onQuickScan={() => runScan("quick")}
+            go={setView}
+          />
         )}
-
-        {/* SCAN */}
-        {view==="scan"&&(
-          <div style={{display:"flex",flexDirection:"column",gap:14,maxWidth:580}}>
-            <div>
-              <h1 style={{fontSize:18,fontWeight:600,marginBottom:3}}>Scan</h1>
-              <p style={{fontSize:12,color:C.sub}}>SHA-256 signatures → YARA-X rules → PE structural heuristics</p>
-            </div>
-
-            {!scanning&&(
-              <>
-                {/* Scan type selector */}
-                <div style={{display:"flex",gap:8}}>
-                  {presets.map(p=>{const sel=scanType===p.id; return(
-                    <button key={p.id} onClick={()=>setScanType(p.id)} style={{flex:1,padding:"12px 8px",borderRadius:8,cursor:"pointer",background:sel?`${C.accent}18`:C.card,border:`1px solid ${sel?C.accent:C.border}`,textAlign:"center"}}>
-                      <div style={{fontSize:12,fontWeight:500,color:sel?C.accent:C.text}}>{p.label}</div>
-                      <div style={{fontSize:10,color:C.muted,marginTop:2}}>{p.sub}</div>
-                    </button>
-                  );})}
-                </div>
-
-                {scanType==="custom"&&(
-                  <div style={{position:"relative"}}>
-                    <div style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)"}}>
-                      <Ic d={I.folder} size={13} color={C.muted}/>
-                    </div>
-                    <input value={custPath} onChange={e=>setCustPath(e.target.value)} style={{width:"100%",padding:"10px 14px 10px 32px",background:C.card,border:`1px solid ${C.border}`,borderRadius:7,color:C.text,fontSize:12,outline:"none",fontFamily:"monospace"}}/>
-                  </div>
-                )}
-
-                <button onClick={handleScan} disabled={offline} style={{padding:"11px",borderRadius:8,border:"none",background:offline?C.muted:C.accent,color:"#fff",cursor:offline?"not-allowed":"pointer",fontSize:13,fontWeight:500,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
-                  <Ic d={I.scan} size={14} color="#fff"/>{offline?"Engine offline":"Start scan"}
-                </button>
-              </>
-            )}
-
-            {/* Live progress */}
-            {scanning&&(
-              <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:10,padding:24}}>
-                {/* Sweep bar */}
-                <div style={{height:2,borderRadius:1,background:C.border,marginBottom:20,overflow:"hidden"}}>
-                  <div style={{height:"100%",background:`linear-gradient(90deg,${C.accent},#6b9cff,${C.accent})`,backgroundSize:"200%",animation:"sweep 1.2s linear infinite"}}/>
-                </div>
-
-                {/* Location/drive tiles — shown for multi-root scans in dirs phase */}
-                {progress&&progress.total_roots>1&&progress.phase!=="processes"&&(
-                  <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:6,marginBottom:16,flexWrap:"wrap",maxWidth:480,margin:"0 auto 16px"}}>
-                    {Array.from({length:progress.total_roots},(_,i)=>{
-                      const done = i < progress.current_root_index-1;
-                      const curr = i === progress.current_root_index-1;
-                      // For full scan use drive letter; for quick scan use short folder name
-                      const getLabel = (): string => {
-                        if (scanType === "full") return drives[i]?.charAt(0) ?? String(i+1);
-                        const path = watchPaths[i] ?? "";
-                        const last = path.replace(/\\/g,"/").split("/").filter(Boolean).pop() ?? "";
-                        const MAP: Record<string,string> = {
-                          Downloads:"DL", Desktop:"Dsk", Documents:"Doc",
-                          Temp:"Tmp", Startup:"Run", ProgramData:"Sys", Public:"Pub", Startup2:"Str",
-                        };
-                        return MAP[last] ?? (last.slice(0,3).toUpperCase() || String(i+1));
-                      };
-                      return (
-                        <div key={i} title={watchPaths[i]??drives[i]??""} style={{width:34,height:34,borderRadius:7,fontSize:10,fontWeight:600,display:"flex",alignItems:"center",justifyContent:"center",background:done?`${C.accent}25`:curr?C.accent:`${C.muted}18`,color:done?C.accent:curr?"#fff":C.muted,border:`1px solid ${curr?C.accent:done?`${C.accent}40`:C.border}`,cursor:"default"}}>
-                          {getLabel()}
-                        </div>
-                      );
-                    })}
-                    <span style={{fontSize:11,color:C.sub,marginLeft:4}}>
-                      {scanType==="full"?"Drive":"Location"} {progress.current_root_index}/{progress.total_roots}
-                    </span>
-                  </div>
-                )}
-
-                {/* Process scan phase indicator */}
-                {progress&&progress.phase==="processes"&&(
-                  <div style={{textAlign:"center",marginBottom:14,padding:"8px 16px",borderRadius:8,background:`${C.accent}12`,border:`1px solid ${C.accentDim}`}}>
-                    <div style={{fontSize:12,color:C.accent,fontWeight:500,marginBottom:3}}>
-                      Scanning running processes
-                    </div>
-                    <div style={{fontSize:10,color:C.muted}}>{progress.current_root}</div>
-                  </div>
-                )}
-
-                {/* Counter */}
-                <div style={{textAlign:"center",marginBottom:14}}>
-                  <div style={{fontSize:40,fontWeight:700,color:C.accent,lineHeight:1}}>{(progress?.files_scanned??0).toLocaleString()}</div>
-                  <div style={{fontSize:11,color:C.sub,marginTop:4}}>files scanned</div>
-                </div>
-
-                {/* Current file */}
-                {curFile&&<div style={{fontSize:11,color:C.muted,textAlign:"center",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",padding:"0 8px"}}>{curFile}</div>}
-
-                {/* Threats found counter */}
-                {progress&&progress.threats_found>0&&(
-                  <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:6,marginTop:12,fontSize:12,color:C.red,fontWeight:500}}>
-                    <Ic d={I.alert} size={13} color={C.red}/>{progress.threats_found} threat{progress.threats_found!==1?"s":""} detected
-                  </div>
-                )}
-
-                {/* Elapsed time */}
-                {(progress?.elapsed_secs??0)>0&&(
-                  <div style={{textAlign:"center",fontSize:10,color:C.muted,marginTop:8}}>{progress!.elapsed_secs}s elapsed</div>
-                )}
-
-                {/* Cancel button */}
-                <div style={{textAlign:"center",marginTop:18}}>
-                  <button onClick={handleCancel} style={{display:"inline-flex",alignItems:"center",gap:6,padding:"7px 20px",borderRadius:7,border:`1px solid ${C.redBd}`,background:C.redDim,color:C.red,cursor:"pointer",fontSize:12,fontWeight:500}}>
-                    <Ic d={I.x} size={12} color={C.red} sw={2.5}/> Cancel scan
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Result */}
-            {lastRes&&!scanning&&(
-              <div style={{padding:"16px 18px",borderRadius:8,background:lastRes.cancelled?C.amberDim:lastRes.threats_found>0?C.redDim:C.greenDim,border:`1px solid ${lastRes.cancelled?"#3d2a06":lastRes.threats_found>0?C.redBd:C.greenBd}`}}>
-                <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:report?12:0}}>
-                  <Ic d={lastRes.cancelled?I.alert:lastRes.threats_found>0?I.alert:I.shieldOk} size={20} color={lastRes.cancelled?C.amber:lastRes.threats_found>0?C.red:C.green}/>
-                  <div>
-                    <div style={{fontWeight:500,fontSize:13,color:lastRes.cancelled?C.amber:lastRes.threats_found>0?C.red:C.green}}>
-                      {lastRes.cancelled?`Scan cancelled — ${lastRes.threats_found} threat(s) found`:lastRes.threats_found>0?`${lastRes.threats_found} threat(s) found and quarantined`:"Scan complete — no threats found"}
-                    </div>
-                    <div style={{fontSize:11,color:C.sub,marginTop:2}}>{lastRes.files_scanned.toLocaleString()} files · {report?.duration_secs.toFixed(1)}s</div>
-                  </div>
-                </div>
-                {report&&<button onClick={()=>dlText(`rustshield-${Date.now()}.txt`,buildReport(report,startedAt,lastAt??""))} style={{display:"flex",alignItems:"center",gap:7,padding:"8px 14px",borderRadius:6,cursor:"pointer",background:`${C.accent}18`,border:`1px solid ${C.accentDim}`,color:C.accent,fontSize:12,fontWeight:500}}>
-                  <Ic d={I.download} size={13} color={C.accent}/> Download scan report (.txt)
-                </button>}
-              </div>
-            )}
-          </div>
+        {view === "scan" && (
+          <ScanView
+            kind={kind} setKind={setKind} target={target} setTarget={setTarget} online={!!online}
+            scanning={scanning} progress={progress} result={result} status={status}
+            onRun={() => runScan(kind)} onStop={stopScan} onBrowse={browse}
+            onSaveReport={() => result?.report && saveText(`RustShield scan report ${result.at.toISOString().slice(0, 10)}.txt`, reportText(result.report, result.label, result.at))}
+            go={setView}
+          />
         )}
-
-        {/* HISTORY */}
-        {view==="history"&&(
-          <>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
-              <div>
-                <h1 style={{fontSize:18,fontWeight:600,marginBottom:3}}>Threat history {detTotal>0&&<span style={{fontSize:13,fontWeight:400,color:C.sub}}>{detTotal} total</span>}</h1>
-                <p style={{fontSize:12,color:C.sub}}>Malicious = quarantined · Suspicious = flagged for review</p>
-              </div>
-              <div style={{display:"flex",gap:8}}>
-                {report&&<button onClick={()=>dlText(`rustshield-${Date.now()}.txt`,buildReport(report,startedAt,lastAt??""))} style={{display:"flex",alignItems:"center",gap:6,padding:"7px 13px",background:`${C.accent}18`,border:`1px solid ${C.accentDim}`,color:C.accent,borderRadius:7,cursor:"pointer",fontSize:12}}>
-                  <Ic d={I.download} size={12} color={C.accent}/> Report
-                </button>}
-                <button onClick={()=>fetchDetsPage(0)} style={{display:"flex",alignItems:"center",gap:6,padding:"7px 13px",background:C.card,border:`1px solid ${C.border}`,color:C.sub,borderRadius:7,cursor:"pointer",fontSize:12}}>
-                  <Ic d={I.refresh} size={12} color={C.sub}/> Refresh
-                </button>
-              </div>
-            </div>
-            <HistTable items={dets} total={detTotal} loading={detLoad} onMore={loadMore}/>
-          </>
+        {view === "activity" && (
+          <ActivityView items={activity} total={activityTotal} onMore={loadMoreActivity} onTrust={setTrusting} trusted={trusted} />
         )}
-
-        {/* QUARANTINE */}
-        {view==="quarantine"&&(
-          <>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
-              <div>
-                <h1 style={{fontSize:18,fontWeight:600,marginBottom:3}}>Quarantine {qItems.length>0&&<span style={{fontSize:13,fontWeight:400,color:C.sub}}>{qItems.length} file{qItems.length!==1?"s":""}</span>}</h1>
-                <p style={{fontSize:12,color:C.sub}}>Isolated malicious files — restore to move back to original location</p>
-              </div>
-              <button onClick={fetchQuarantine} style={{display:"flex",alignItems:"center",gap:6,padding:"7px 13px",background:C.card,border:`1px solid ${C.border}`,color:C.sub,borderRadius:7,cursor:"pointer",fontSize:12}}>
-                <Ic d={I.refresh} size={12} color={C.sub}/> Refresh
-              </button>
-            </div>
-            {qItems.length===0?(
-              <div style={{textAlign:"center",padding:"60px 0",color:C.muted,fontSize:13}}>
-                <Ic d={I.lock} size={28} color={C.muted}/><div style={{marginTop:10}}>Quarantine is empty</div>
-              </div>
-            ):(
-              <div style={{border:`1px solid ${C.border}`,borderRadius:10,overflow:"hidden"}}>
-                <table style={{width:"100%",borderCollapse:"collapse"}}>
-                  <thead><tr>
-                    <th style={hdrSt}>File</th>
-                    <th style={{...hdrSt,width:160}}>Threat</th>
-                    <th style={{...hdrSt,width:130}}>Quarantined</th>
-                    <th style={{...hdrSt,width:200}}>Actions</th>
-                  </tr></thead>
-                  <tbody>{qItems.map((item,i)=>(
-                    <tr key={item.id} style={{background:i%2===1?"#0c0e18":"transparent"}}>
-                      <td style={{...cellSt,maxWidth:200,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={item.original_path}>
-                        <div style={{fontSize:12,fontWeight:500}}>{item.original_path.split(/[/\\]/).pop()}</div>
-                        <div style={{fontSize:10,color:C.muted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item.original_path}</div>
-                      </td>
-                      <td style={cellSt}><span style={{fontSize:11,padding:"2px 8px",borderRadius:4,background:C.redDim,border:`1px solid ${C.redBd}`,color:C.red}}>{item.threat_name}</span></td>
-                      <td style={{...cellSt,fontSize:11,color:C.muted}}>{new Date(item.quarantined_at).toLocaleString([],{dateStyle:"short",timeStyle:"short"})}</td>
-                      <td style={cellSt}>
-                        <div style={{display:"flex",gap:6}}>
-                          <button onClick={()=>setModal({item})} style={{display:"flex",alignItems:"center",gap:5,padding:"5px 10px",borderRadius:6,border:`1px solid ${C.border}`,background:C.card,color:C.text,cursor:"pointer",fontSize:11}}>
-                            <Ic d={I.undo} size={12} color={C.sub}/> Restore
-                          </button>
-                          <button onClick={()=>handleAddException(item)} style={{display:"flex",alignItems:"center",gap:5,padding:"5px 10px",borderRadius:6,border:`1px solid ${C.accentDim}`,background:`${C.accent}10`,color:C.accent,cursor:"pointer",fontSize:11}}>
-                            <Ic d={I.plus} size={12} color={C.accent}/> Exception
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}</tbody>
-                </table>
-              </div>
-            )}
-          </>
+        {view === "quarantine" && (
+          <QuarantineView items={quarantine} onRestore={(q) => { setTrustAfterRestore(false); setRestoring(q); }} />
         )}
-
-        {/* EXCEPTIONS */}
-        {view==="exceptions"&&(
-          <>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
-              <div>
-                <h1 style={{fontSize:18,fontWeight:600,marginBottom:3}}>Exceptions {excItems.length>0&&<span style={{fontSize:13,fontWeight:400,color:C.sub}}>{excItems.length} rule{excItems.length!==1?"s":""}</span>}</h1>
-                <p style={{fontSize:12,color:C.sub}}>Files and hashes in this list are skipped by all detection layers</p>
-              </div>
-              <button onClick={fetchExceptions} style={{display:"flex",alignItems:"center",gap:6,padding:"7px 13px",background:C.card,border:`1px solid ${C.border}`,color:C.sub,borderRadius:7,cursor:"pointer",fontSize:12}}>
-                <Ic d={I.refresh} size={12} color={C.sub}/> Refresh
-              </button>
-            </div>
-            {excItems.length===0?(
-              <div style={{textAlign:"center",padding:"60px 0",color:C.muted,fontSize:13}}>
-                <Ic d={I.list} size={28} color={C.muted}/><div style={{marginTop:10}}>No exceptions — all files are scanned</div>
-              </div>
-            ):(
-              <div style={{border:`1px solid ${C.border}`,borderRadius:10,overflow:"hidden"}}>
-                <table style={{width:"100%",borderCollapse:"collapse"}}>
-                  <thead><tr>
-                    <th style={hdrSt}>File / path</th>
-                    <th style={{...hdrSt,width:160}}>SHA-256</th>
-                    <th style={{...hdrSt,width:180}}>Reason</th>
-                    <th style={{...hdrSt,width:100}}>Added</th>
-                    <th style={{...hdrSt,width:80}}></th>
-                  </tr></thead>
-                  <tbody>{excItems.map((ex,i)=>(
-                    <tr key={ex.id} style={{background:i%2===1?"#0c0e18":"transparent"}}>
-                      <td style={cellSt}>
-                        <div style={{fontSize:12,fontWeight:500}}>{ex.file_name}</div>
-                        {ex.file_path&&<div style={{fontSize:10,color:C.muted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:220}}>{ex.file_path}</div>}
-                      </td>
-                      <td style={{...cellSt,fontFamily:"monospace",fontSize:10,color:C.muted}}>{ex.sha256?ex.sha256.slice(0,16)+"…":"—"}</td>
-                      <td style={{...cellSt,fontSize:11,color:C.sub}}>{ex.reason??"—"}</td>
-                      <td style={{...cellSt,fontSize:11,color:C.muted}}>{new Date(ex.added_at).toLocaleDateString()}</td>
-                      <td style={cellSt}>
-                        <button onClick={()=>handleRemoveException(ex.id)} style={{display:"flex",alignItems:"center",gap:4,padding:"4px 8px",borderRadius:5,border:`1px solid ${C.redBd}`,background:C.redDim,color:C.red,cursor:"pointer",fontSize:10}}>
-                          <Ic d={I.trash} size={11} color={C.red}/> Remove
-                        </button>
-                      </td>
-                    </tr>
-                  ))}</tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )}
+        {view === "trusted" && <TrustedView items={trusted} onRemove={untrust} />}
       </main>
 
-      <style>{`
-        *{box-sizing:border-box;}
-        button{transition:filter .15s;}
-        button:hover:not(:disabled){filter:brightness(1.1);}
-        input:focus{border-color:${C.accent}!important;outline:none;}
-        ::-webkit-scrollbar{width:4px;}
-        ::-webkit-scrollbar-thumb{background:${C.border};border-radius:2px;}
-        @keyframes sweep{0%{background-position:200% 0}100%{background-position:-200% 0}}
-      `}</style>
+      {restoring && (
+        <Dialog onClose={() => setRestoring(null)}>
+          <div className="row-icon warn"><Icon d={P.alert} /></div>
+          <h2>Restore {fileName(restoring.original_path)}?</h2>
+          <p>
+            RustShield blocked this file because it looks like a <b>{threatInfo(restoring.threat_name).name.toLowerCase()}</b>.{" "}
+            {threatInfo(restoring.threat_name).about} Only restore it if you're sure it's safe.
+          </p>
+          <label className="check">
+            <input type="checkbox" checked={trustAfterRestore} onChange={(e) => setTrustAfterRestore(e.target.checked)} />
+            <span>Trust this file so RustShield doesn't block it again</span>
+          </label>
+          <div className="dialog-actions">
+            <button className="btn" onClick={() => setRestoring(null)} autoFocus>Keep it blocked</button>
+            <button className="btn danger" onClick={doRestore}>Restore file</button>
+          </div>
+        </Dialog>
+      )}
+
+      {trusting && (
+        <Dialog onClose={() => setTrusting(null)}>
+          <div className="row-icon neutral"><Icon d={P.heart} /></div>
+          <h2>Trust {fileName(trusting.file_path)}?</h2>
+          <p>RustShield won't flag or block this file again. Only do this if you know where the file came from.</p>
+          <div className="dialog-actions">
+            <button className="btn" onClick={() => setTrusting(null)} autoFocus>Cancel</button>
+            <button className="btn primary" onClick={doTrust}>Trust file</button>
+          </div>
+        </Dialog>
+      )}
+
+      <div className="toasts" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast${t.bad ? " bad" : ""}`}>
+            <Icon d={t.bad ? P.alert : P.checkCircle} size={16} />{t.text}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Home ──────────────────────────────────────────────────────────────────
+function HomeView(p: {
+  tone: Tone; online: boolean | null; protectionOn: boolean; starting: boolean; status: Status | null;
+  lastScan: LastScan | null; scanning: boolean; activity: Detection[]; quarantineCount: number;
+  onStart: () => void; onProtection: (on: boolean) => void; onQuickScan: () => void; go: (v: View) => void;
+}) {
+  const [showPlaces, setShowPlaces] = useState(false);
+  const places = (p.status?.watch_paths ?? []).map(placeLabel);
+  const last = p.lastScan;
+  const lastText = last
+    ? last.cancelled ? `Last scan was stopped early, ${ago(new Date(last.at))}.`
+      : last.threats ? `Last scan found ${plural(last.threats, "threat")}, ${ago(new Date(last.at))}.`
+      : `Last scan found nothing harmful, ${ago(new Date(last.at))}.`
+    : "You haven't run a scan yet.";
+
+  const hero = {
+    idle: { icon: P.shield, title: "Checking your protection…", text: "This only takes a moment.", action: null },
+    bad: {
+      icon: P.shieldOff, title: "Your PC isn't protected",
+      text: inDesktopApp() ? "RustShield's protection isn't running, so files aren't being checked." : "RustShield's protection isn't running. Open the RustShield app to start it.",
+      action: inDesktopApp() ? <button className="btn primary lg" onClick={p.onStart} disabled={p.starting}>{p.starting ? "Starting…" : "Start protection"}</button> : null,
+    },
+    warn: {
+      icon: P.shieldAlert, title: "Real-time protection is off",
+      text: "New files aren't checked as they arrive. Turn it back on to stay protected.",
+      action: <button className="btn primary lg" onClick={() => p.onProtection(true)}>Turn on</button>,
+    },
+    good: {
+      icon: P.shieldCheck, title: "You're protected",
+      text: `RustShield is watching for threats. ${lastText}`,
+      action: <button className="btn primary lg" onClick={p.onQuickScan} disabled={p.scanning}>{p.scanning ? "Scanning…" : "Quick scan"}</button>,
+    },
+  }[p.tone];
+
+  const recent = p.activity.slice(0, 5);
+  return (
+    <div className="page">
+      <section className={`hero ${p.tone}`}>
+        <div className="hero-icon"><Icon d={hero.icon} size={36} stroke={1.7} /></div>
+        <div className="hero-body">
+          <div className="hero-title">{hero.title}</div>
+          <div className="hero-text">{hero.text}</div>
+        </div>
+        {hero.action}
+      </section>
+
+      <div className="grid-3">
+        <div className="card card-pad">
+          <div className="card-title" style={{ justifyContent: "space-between" }}>
+            <span style={{ display: "flex", gap: 9, alignItems: "center" }}><Icon d={P.zap} />Real-time protection</span>
+            <Switch on={p.online === true && p.protectionOn} disabled={!p.online} label="Real-time protection" onChange={p.onProtection} />
+          </div>
+          <p className="card-text">Checks new files the moment they appear in your Downloads, Desktop and other places threats often arrive.</p>
+          {places.length > 0 && (
+            <>
+              <button className="link" style={{ marginTop: 10 }} onClick={() => setShowPlaces((s) => !s)}>
+                {showPlaces ? "Hide places" : `Watching ${plural(places.length, "place")}`}
+              </button>
+              {showPlaces && <p className="card-text">{places.join(" · ")}</p>}
+            </>
+          )}
+        </div>
+
+        <div className="card card-pad">
+          <div className="card-title"><Icon d={P.search} />Last scan</div>
+          {last ? (
+            <>
+              <p className="card-text">
+                <span className={`pill ${last.cancelled ? "warn" : last.threats ? "bad" : "good"}`}>
+                  {last.cancelled ? "Stopped early" : last.threats ? plural(last.threats, "threat") + " found" : "Nothing found"}
+                </span>
+              </p>
+              <p className="card-text">{last.label}, {ago(new Date(last.at))}. {plural(last.files, "file")} checked.</p>
+            </>
+          ) : <p className="card-text">You haven't scanned yet. A quick scan takes a few minutes.</p>}
+          <button className="link" style={{ marginTop: 10 }} onClick={() => p.go("scan")}>Scan options</button>
+        </div>
+
+        <div className="card card-pad">
+          <div className="card-title"><Icon d={P.lock} />Quarantine</div>
+          <p className="card-text">
+            {p.quarantineCount
+              ? `${plural(p.quarantineCount, "harmful file")} locked away where ${p.quarantineCount === 1 ? "it" : "they"} can't do any harm.`
+              : "Nothing in quarantine. Harmful files RustShield finds are locked away here."}
+          </p>
+          <button className="link" style={{ marginTop: 10 }} onClick={() => p.go("quarantine")}>Open quarantine</button>
+        </div>
+      </div>
+
+      <section className="card">
+        <div className="section-head">
+          <h2>Recent activity</h2>
+          {recent.length > 0 && <button className="link" onClick={() => p.go("activity")}>See all</button>}
+        </div>
+        {recent.length === 0
+          ? <Empty icon={P.shieldCheck} title="All clear" text="RustShield hasn't found anything harmful." />
+          : <div className="list">{recent.map((d, i) => <ActivityRow key={i} d={d} />)}</div>}
+      </section>
+    </div>
+  );
+}
+
+function ActivityRow({ d, action }: { d: Detection; action?: ReactNode }) {
+  const v = verdictView(d.verdict);
+  return (
+    <div className="row">
+      <div className={`row-icon ${v.tone}`}><Icon d={v.icon} /></div>
+      <div className="row-main">
+        <div className="row-title" title={d.file_path}>{fileName(d.file_path)}</div>
+        <div className="row-sub">{v.tone === "bad" ? "Moved to quarantine" : "Looks unusual"} · {folderOf(d.file_path)}</div>
+      </div>
+      <div className="row-side">
+        <span className={`pill ${v.tone}`}>{v.label}</span>
+        {action}
+        <span className="row-time">{when(d.timestamp)}</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Scan ──────────────────────────────────────────────────────────────────
+function ScanView(p: {
+  kind: ScanKind; setKind: (k: ScanKind) => void; target: string; setTarget: (t: string) => void; online: boolean;
+  scanning: boolean; progress: Progress | null; result: { res: ScanResult; report: Report | null; label: string; at: Date } | null;
+  status: Status | null; onRun: () => void; onStop: () => void; onBrowse: (w: "folder" | "file") => void;
+  onSaveReport: () => void; go: (v: View) => void;
+}) {
+  const drives = p.status?.drives ?? [];
+  const options: { id: ScanKind; title: string; text: string; time: string; icon: string | string[] }[] = [
+    { id: "quick", title: "Quick scan", icon: P.zap, text: "Checks the places threats usually hide, plus the apps running right now.", time: "Usually a few minutes" },
+    { id: "full", title: "Full scan", icon: P.drive, text: `Checks every file on ${drives.length > 1 ? `all ${drives.length} drives` : "your PC"}. Best if you think something is wrong.`, time: "Can take an hour or more" },
+    { id: "custom", title: "Custom scan", icon: P.folder, text: "Choose a folder, USB drive or single file to check.", time: "Depends on what you pick" },
+  ];
+  const cta = p.kind === "quick" ? "Start quick scan" : p.kind === "full" ? "Start full scan" : "Scan now";
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>Scan</h1>
+        <p>Check your PC for threats. You can keep using your PC while a scan runs.</p>
+      </div>
+
+      {p.scanning ? <LiveScan progress={p.progress} kind={p.kind} onStop={p.onStop} /> : (
+        <>
+          {p.result && <ScanResultCard {...p.result} onSave={p.onSaveReport} go={p.go} />}
+
+          <div className="options" role="radiogroup" aria-label="Type of scan">
+            {options.map((o) => (
+              <button key={o.id} role="radio" aria-checked={p.kind === o.id} className={`option${p.kind === o.id ? " on" : ""}`} onClick={() => p.setKind(o.id)}>
+                <div className="option-icon"><Icon d={o.icon} size={20} /></div>
+                <div className="option-title">{o.title}</div>
+                <div className="option-text">{o.text}</div>
+                <div className="option-time">{o.time}</div>
+              </button>
+            ))}
+          </div>
+
+          {p.kind === "custom" && (
+            <div className="card picker">
+              <div className="row-icon neutral"><Icon d={p.target ? P.folder : P.search} /></div>
+              <div className="picker-path">
+                {inDesktopApp() ? (
+                  p.target ? (
+                    <>
+                      <div className="row-title">{fileName(p.target)}</div>
+                      <div className="row-sub">{p.target}</div>
+                    </>
+                  ) : <div className="row-sub" style={{ whiteSpace: "normal" }}>Nothing chosen yet. Pick a folder or a single file.</div>
+                ) : (
+                  <input className="text-input" placeholder="Paste the location of a folder or file, e.g. C:\Users\you\Downloads" value={p.target} onChange={(e) => p.setTarget(e.target.value)} aria-label="Folder or file to scan" />
+                )}
+              </div>
+              {inDesktopApp() && (
+                <div className="row-side">
+                  <button className="btn sm" onClick={() => p.onBrowse("folder")}><Icon d={P.folder} size={16} />Choose folder</button>
+                  <button className="btn sm" onClick={() => p.onBrowse("file")}><Icon d={P.file} size={16} />Choose file</button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="scan-actions">
+            <button className="btn primary lg" onClick={p.onRun} disabled={!p.online || (p.kind === "custom" && !p.target.trim())}>
+              <Icon d={P.search} />{p.online ? cta : "Protection isn't running"}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function LiveScan({ progress, kind, onStop }: { progress: Progress | null; kind: ScanKind; onStop: () => void }) {
+  const [stopping, setStopping] = useState(false);
+  const pr = progress;
+  const processes = pr?.phase === "processes";
+  const multi = !!pr && pr.total_roots > 1 && !processes;
+  const pct = multi ? Math.min(100, Math.max(4, ((pr!.current_root_index - 1) / pr!.total_roots) * 100)) : null;
+  const where = !pr || !pr.active ? "Getting ready…"
+    : processes ? "Checking apps that are running now"
+    : pr.current_root ? `Checking ${placeLabel(pr.current_root)}${multi ? ` (${pr.current_root_index} of ${pr.total_roots})` : ""}`
+    : "Checking files…";
+  const now = pr?.current_file ? fileName(pr.current_file) : "";
+  return (
+    <section className="card live" aria-live="polite">
+      <div className="live-head">
+        <div className="spinner" />
+        <div style={{ flex: 1 }}>
+          <div className="live-title">{kind === "quick" ? "Quick scan" : kind === "full" ? "Full scan" : "Custom scan"} in progress</div>
+          <div className="card-text" style={{ marginTop: 2 }}>{where}</div>
+        </div>
+        <button className="btn danger-ghost" onClick={() => { setStopping(true); onStop(); }} disabled={stopping}>
+          <Icon d={P.x} size={16} />{stopping ? "Stopping…" : "Stop scan"}
+        </button>
+      </div>
+      <div className="bar"><div className={`bar-fill${pct === null ? " indeterminate" : ""}`} style={pct === null ? undefined : { width: `${pct}%` }} /></div>
+      <div className="stats">
+        <div className="stat"><div className="stat-value">{(pr?.files_scanned ?? 0).toLocaleString()}</div><div className="stat-label">Files checked</div></div>
+        <div className={`stat${pr?.threats_found ? " bad" : ""}`}><div className="stat-value">{pr?.threats_found ?? 0}</div><div className="stat-label">Threats found</div></div>
+        <div className="stat"><div className="stat-value">{pr?.elapsed_secs ? duration(pr.elapsed_secs) : "0 sec"}</div><div className="stat-label">Time so far</div></div>
+      </div>
+      {now && <div className="now-file" title={pr?.current_file}>Now checking: {now}</div>}
+    </section>
+  );
+}
+
+function ScanResultCard({ res, report, label, onSave, go }: { res: ScanResult; report: Report | null; label: string; at: Date; onSave: () => void; go: (v: View) => void }) {
+  const blocked = report?.detections.filter((d) => d.verdict === "malicious").length ?? res.threats_found;
+  const review = report?.detections.filter((d) => d.verdict === "suspicious").length ?? 0;
+  const checked = `${plural(res.files_scanned, "file")} checked${report && !res.cancelled ? ` in ${duration(report.duration_secs)}` : ""}`;
+  const needs = (n: number) => `${plural(n, "file")} need${n === 1 ? "s" : ""} your review`;
+  const found = [blocked && `${plural(blocked, "threat")} moved to quarantine`, review && needs(review)].filter(Boolean).join(" and ");
+  const tone = res.cancelled || (!blocked && review) ? "warn" : blocked ? "bad" : "good";
+  const title = res.cancelled ? "Scan stopped"
+    : blocked ? `${plural(blocked, "threat")} found`
+    : review ? needs(review)
+    : "No threats found";
+  const text = res.cancelled
+    ? `${label} was stopped before it finished. ${checked}${found ? `, ${found}` : ", nothing harmful so far"}.`
+    : blocked ? `${checked}. ${found[0].toUpperCase() + found.slice(1)}, so ${blocked === 1 ? "it" : "they"} can't harm your PC.`
+    : review ? `${checked}. ${review === 1 ? "It looks" : "They look"} unusual but ${review === 1 ? "isn't a" : "aren't"} known threat${review === 1 ? "" : "s"}. Check ${review === 1 ? "it" : "them"} on the Activity page.`
+    : `${checked}. Nothing harmful was found.`;
+  return (
+    <section className={`hero ${tone} result`}>
+      <div className="hero-icon"><Icon d={tone === "good" ? P.shieldCheck : P.shieldAlert} size={32} /></div>
+      <div className="hero-body">
+        <div className="hero-title">{title}</div>
+        <div className="hero-text">{text}</div>
+      </div>
+      <div className="result-actions">
+        {blocked > 0 && <button className="btn" onClick={() => go("quarantine")}>View quarantine</button>}
+        {review > 0 && <button className="btn" onClick={() => go("activity")}>Review files</button>}
+        {report && <button className="btn" onClick={onSave}><Icon d={P.download} size={16} />Save report</button>}
+      </div>
+    </section>
+  );
+}
+
+// ── Activity ──────────────────────────────────────────────────────────────
+function ActivityView({ items, total, onMore, onTrust, trusted }: { items: Detection[]; total: number; onMore: () => void; onTrust: (d: Detection) => void; trusted: AllowedItem[] }) {
+  const [filter, setFilter] = useState<"all" | "malicious" | "suspicious">("all");
+  const shown = items.filter((d) => filter === "all" || d.verdict === filter);
+  const isTrusted = (d: Detection) => trusted.some((t) => t.sha256?.toLowerCase() === d.sha256.toLowerCase() || t.file_path?.toLowerCase() === d.file_path.toLowerCase());
+  return (
+    <div className="page">
+      <div className="page-head-row">
+        <div className="page-head">
+          <h1>Activity</h1>
+          <p>Everything RustShield has found, newest first.</p>
+        </div>
+        <div className="chips" role="group" aria-label="Filter">
+          {([["all", "All"], ["malicious", "Blocked"], ["suspicious", "Needs review"]] as const).map(([id, label]) => (
+            <button key={id} className={`chip${filter === id ? " on" : ""}`} onClick={() => setFilter(id)}>{label}</button>
+          ))}
+        </div>
+      </div>
+      <div className="hint">
+        <Icon d={P.info} size={18} />
+        <span><b>Blocked</b> files were harmful and are now in quarantine. <b>Needs review</b> files look unusual but aren't known threats. If you don't recognise one, delete it. If you do, you can trust it.</span>
+      </div>
+      <section className="card">
+        {shown.length === 0
+          ? <Empty icon={P.shieldCheck} title="Nothing to show" text={filter === "all" ? "RustShield hasn't found anything harmful." : "Nothing matches this filter."} />
+          : <div className="list">
+              {shown.map((d, i) => (
+                <ActivityRow key={i} d={d} action={d.verdict === "suspicious" && (
+                  isTrusted(d) ? <span className="pill neutral">Trusted</span>
+                    : <button className="btn sm" onClick={() => onTrust(d)}>Trust</button>
+                )} />
+              ))}
+            </div>}
+      </section>
+      {items.length < total && (
+        <div style={{ textAlign: "center" }}>
+          <button className="btn" onClick={onMore}><Icon d={P.chevron} size={16} />Show more</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Quarantine ────────────────────────────────────────────────────────────
+function QuarantineView({ items, onRestore }: { items: QuarantineItem[]; onRestore: (q: QuarantineItem) => void }) {
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>Quarantine</h1>
+        <p>Harmful files RustShield has locked away. They can't open or run while they're here, so they can't harm your PC.</p>
+      </div>
+      <section className="card">
+        {items.length === 0
+          ? <Empty icon={P.shieldCheck} title="Quarantine is empty" text="When RustShield finds a harmful file, it locks it away here." />
+          : <div className="list">
+              {items.map((q) => {
+                const t = threatInfo(q.threat_name);
+                return (
+                  <div className="row" key={q.id}>
+                    <div className="row-icon bad"><Icon d={P.lock} /></div>
+                    <div className="row-main">
+                      <div className="row-title" title={q.original_path}>{fileName(q.original_path)}</div>
+                      <div className="row-sub">From {folderOf(q.original_path) || "an unknown folder"}</div>
+                    </div>
+                    <div className="row-side">
+                      <span className="pill bad" title={t.about}>{t.name}</span>
+                      <span className="row-time">{when(q.quarantined_at)}</span>
+                      <button className="btn sm" onClick={() => onRestore(q)}><Icon d={P.undo} size={15} />Restore</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>}
+      </section>
+    </div>
+  );
+}
+
+// ── Trusted files ─────────────────────────────────────────────────────────
+function TrustedView({ items, onRemove }: { items: AllowedItem[]; onRemove: (i: AllowedItem) => void }) {
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>Trusted files</h1>
+        <p>Files you've chosen to trust. RustShield won't flag or block them. Remove a file here to have it checked again.</p>
+      </div>
+      <section className="card">
+        {items.length === 0
+          ? <Empty icon={P.heart} title="No trusted files" text="When you restore or trust a file, it appears here." />
+          : <div className="list">
+              {items.map((t) => (
+                <div className="row" key={t.id}>
+                  <div className="row-icon good"><Icon d={P.check} /></div>
+                  <div className="row-main">
+                    <div className="row-title" title={t.file_path}>{t.file_name || (t.file_path ? fileName(t.file_path) : "Unnamed file")}</div>
+                    <div className="row-sub">{t.file_path ? folderOf(t.file_path) : "Trusted by its contents"}</div>
+                  </div>
+                  <div className="row-side">
+                    <span className="row-time">Added {when(t.added_at)}</span>
+                    <button className="btn sm danger-ghost" onClick={() => onRemove(t)}>Stop trusting</button>
+                  </div>
+                </div>
+              ))}
+            </div>}
+      </section>
     </div>
   );
 }

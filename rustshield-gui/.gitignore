@@ -14,3 +14,6 @@ src-tauri/WixTools/
 # OS
 .DS_Store
 Thumbs.db
+
+# Engine copied in at build time (see src-tauri/build.rs)
+src-tauri/binaries/
