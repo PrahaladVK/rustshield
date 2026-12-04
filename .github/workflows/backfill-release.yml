@@ -1,9 +1,9 @@
 name: Backfill release
 
-# Rebuilds the downloads for a release tagged before the Release workflow
-# existed (v0.1.0, v0.1.1). Those tags have no lockfiles, so main's lockfiles
-# are used (the dependencies are unchanged), and the manifests are stamped
-# with the tag's version.
+# Rebuilds the downloads for an existing release from its tag and replaces
+# the release's files. Tags with their own lockfiles build from those; tags
+# without them (v0.1.0, v0.1.1) use main's lockfiles. The manifests are
+# stamped with the tag's version.
 on:
   workflow_dispatch:
     inputs:
@@ -52,9 +52,9 @@ jobs:
       - name: Stamp the tag's version into every manifest
         run: |
           V="${TAG#v}"
-          cp main-branch/rustshield/Cargo.lock rustshield/
-          cp main-branch/rustshield-gui/package-lock.json rustshield-gui/
-          cp main-branch/rustshield-gui/src-tauri/Cargo.lock rustshield-gui/src-tauri/
+          for f in rustshield/Cargo.lock rustshield-gui/package-lock.json rustshield-gui/src-tauri/Cargo.lock; do
+            if [ -f "$f" ]; then echo "using the tag's $f"; else cp "main-branch/$f" "$f"; echo "using main's $f"; fi
+          done
           sed -i "0,/^version = \".*\"/s//version = \"$V\"/" rustshield/Cargo.toml
           sed -i "0,/^version = \".*\"/s//version = \"$V\"/" rustshield-gui/src-tauri/Cargo.toml
           node -e "
@@ -121,3 +121,4 @@ jobs:
           files: dist/*
           prerelease: ${{ startsWith(inputs.tag, 'v0.') }}
           make_latest: false
+          overwrite_files: true
