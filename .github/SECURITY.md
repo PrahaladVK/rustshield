@@ -4,7 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 1.0.x   | ✅ Supported |
+| 1.1.x   | ✅ Supported |
+| 1.0.x   | ⚠️ Security fixes only — please upgrade to 1.1 |
 | < 1.0   | ❌ Not supported — please upgrade (0.1.2 and earlier expose the local API to any website) |
 
 ## Scope

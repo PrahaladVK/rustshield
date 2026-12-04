@@ -42,7 +42,8 @@ are accepted only from `tauri://localhost`, `http://tauri.localhost`,
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/status` | Version, uptime, watched paths, drives, rule-file count, data folder |
+| GET | `/status` | Version, uptime, watched paths, drives, rule-file count, data folder, `protection_enabled` |
+| GET / POST | `/protection` | Read or set real-time protection: `{"enabled": false}` pauses monitoring (kept across restarts) |
 | POST | `/scan` | `{"path": "__QUICK__" \| "__FULL__" \| "<folder or file>"}`; `409` if a scan is running, `400` if the path doesn't exist |
 | POST | `/scan/cancel` | Cancel the running scan |
 | GET | `/scan/progress` | Live progress |

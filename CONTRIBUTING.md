@@ -189,7 +189,8 @@ always carry the same version.
    `rustshield-gui/package-lock.json`, `rustshield-gui/src-tauri/tauri.conf.json`
    and `rustshield-gui/src-tauri/Cargo.toml`, then run `cargo update -w` in both
    Rust folders so the lock files match
-3. Update the version badge in `README.md`
+3. Update the version badge in `README.md` and `VERSION` in
+   `rustshield-gui/src/App.tsx` (shown in the app's sidebar)
 4. Commit as `release: vX.Y.Z`, then tag and push:
 
 ```powershell
