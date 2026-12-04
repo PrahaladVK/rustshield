@@ -196,6 +196,13 @@ fn run_heuristics(sections: &[PeSection]) -> (u8, Vec<String>) {
     (score, reasons)
 }
 
+/// Windows' own folders and installed programs. Weak signals (heuristics and
+/// review-level YARA matches) are ignored here; strong matches still count.
+fn is_trusted_system_path(path: &Path) -> bool {
+    let pu = path.to_string_lossy().replace('/', "\\").to_uppercase();
+    TRUSTED_PREFIXES.iter().any(|p| pu.starts_with(*p))
+}
+
 fn heuristic_verdict(path: &Path) -> Verdict {
     let ext = path
         .extension()
@@ -205,8 +212,7 @@ fn heuristic_verdict(path: &Path) -> Verdict {
     if !PE_EXTS.contains(&ext.as_str()) {
         return Verdict::Clean;
     }
-    let pu = path.to_string_lossy().to_uppercase();
-    if TRUSTED_PREFIXES.iter().any(|p| pu.starts_with(*p)) {
+    if is_trusted_system_path(path) {
         return Verdict::Clean;
     }
     let size = path.metadata().map(|m| m.len()).unwrap_or(0) as usize;
@@ -289,6 +295,9 @@ pub fn scan_file(
         let max = hits.iter().map(|h| h.severity).max().unwrap_or(0);
         let verdict = if max >= MALICIOUS_SEVERITY {
             Verdict::Malicious(format!("YARA:{}", names))
+        } else if is_trusted_system_path(path) {
+            log::debug!("Review-level match ignored in system folder: {}", path_str);
+            Verdict::Clean
         } else {
             Verdict::Suspicious(format!("YARA:{}", names))
         };
@@ -310,6 +319,25 @@ pub fn scan_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_folders_are_trusted() {
+        assert!(is_trusted_system_path(Path::new(
+            r"C:\Windows\System32\apphelp.dll"
+        )));
+        assert!(is_trusted_system_path(Path::new(
+            "c:/windows/syswow64/x.dll"
+        )));
+        assert!(is_trusted_system_path(Path::new(
+            r"C:\Program Files\App\app.exe"
+        )));
+        assert!(!is_trusted_system_path(Path::new(
+            r"C:\Users\a\Downloads\x.exe"
+        )));
+        assert!(!is_trusted_system_path(Path::new(
+            r"C:\Windows\System32Fake\x.exe"
+        )));
+    }
 
     #[test]
     fn entropy_bounds() {
