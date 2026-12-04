@@ -2,7 +2,7 @@
 
 # 🛡 RustShield
 
-**Lightweight Windows Endpoint Security Engine**
+**Free, lightweight virus protection for Windows**
 
 [![Version](https://img.shields.io/badge/version-1.1.0-blue)](CHANGELOG.md)
 [![CI](https://github.com/PrahaladVK/rustshield/actions/workflows/ci.yml/badge.svg)](https://github.com/PrahaladVK/rustshield/actions/workflows/ci.yml)
@@ -16,34 +16,99 @@
 
 ## What is RustShield?
 
-RustShield is a Windows antivirus / endpoint-protection engine written in Rust.
-It combines a four-layer detection pipeline, real-time file system monitoring of
-seven locations, running-process scanning, and a quarantine with restore, all
-controlled from a native Tauri v2 desktop app. It runs entirely in user mode,
-without a kernel driver.
+RustShield is free virus protection for Windows 10 and 11. It watches the places
+where harmful files usually arrive, such as your Downloads folder and Desktop,
+and checks every new file the moment it appears. If a file is harmful,
+RustShield moves it to a safe place called **quarantine**, where it can't run
+or do any damage. You can scan your PC whenever you like, and nothing leaves
+your computer.
+
+## What it does
+
+- 🛡 **Protects you in real time.** New files are checked as soon as they appear.
+- 🔍 **Scans on demand.** A quick scan of the usual hiding spots and running
+  programs, a full scan of every drive, or a scan of just the folder or file
+  you choose.
+- 🗄 **Locks away threats.** Harmful files go to quarantine, and you can bring
+  one back if you know it's safe.
+- ✅ **Lets you trust files.** Tell RustShield to skip files you trust, so they
+  aren't flagged again.
+- 📋 **Keeps a clear history.** See what was found, when, and what was done
+  about it, and save a report of any scan.
+- 🌗 **Light and dark mode.** It follows your Windows theme.
 
 ## Install
 
-Download the latest release from the
-[Releases page](https://github.com/PrahaladVK/rustshield/releases/latest):
+1. Go to the [latest release](https://github.com/PrahaladVK/rustshield/releases/latest).
+2. Under **Assets**, download `RustShield_<version>_x64-setup.exe`.
+3. Open the file you downloaded and follow the steps.
+4. Open **RustShield** from the Start menu. Protection turns on by itself.
+
+**"Windows protected your PC"?** Windows shows this for new apps that aren't
+yet widely downloaded. Choose **More info**, then **Run anyway**. To be sure
+your download wasn't changed along the way, compare it with the checksums in
+`SHA256SUMS.txt` on the same release page:
+
+```powershell
+Get-FileHash .\RustShield_*_x64-setup.exe
+```
+
+## Using RustShield
+
+| To… | Do this |
+|-----|---------|
+| Check that you're protected | Open the app. **Home** says *You're protected* when everything is on. |
+| Scan your PC | Go to **Scan** and choose **Quick**, **Full** or **Custom**. |
+| Scan one folder or file | **Scan → Custom**, then **Choose folder** or **Choose file**. |
+| See what was found | Open **Activity**. Items marked *Needs review* weren't moved; you decide. |
+| Get a file back from quarantine | **Quarantine → Restore**. Tick *Trust this file* so it isn't flagged again. |
+| Stop trusting a file | **Trusted files → Stop trusting**. |
+| Pause protection | Turn off **Real-time protection** on **Home**. It stays off until you turn it back on. |
+
+## Questions
+
+**Does it replace Windows Security (Defender)?** It works alongside it. You
+can keep both running.
+
+**Will it slow my PC down?** RustShield only checks files when they change,
+and skips very large files when looking for patterns, so everyday use stays
+fast. A full scan takes longer, and you can stop it at any time.
+
+**Does it send my files anywhere?** No. Everything is checked on your PC, and
+nothing is uploaded.
+
+**A file I need was quarantined.** Open **Quarantine**, choose **Restore**,
+and tick *Trust this file*.
+
+**How do I try it safely?** Use the
+[EICAR test file](https://www.eicar.org/download-anti-malware-testfile/), a
+harmless file every antivirus treats as a threat. Windows Security usually
+removes it first, so add a Windows Security exclusion for a test folder, put
+the file there, and scan that folder with **Scan → Custom**.
+
+**How do I uninstall it?** Windows **Settings → Apps → Installed apps →
+RustShield → Uninstall**.
+
+---
+
+# For developers
+
+The sections below explain how RustShield works and how to build it.
+
+### Downloads on each release
 
 | File | What it is |
 |------|-----------|
-| `RustShield_<version>_x64-setup.exe` or `.msi` | Desktop app with protection built in (installer) |
-| `rustshield-engine-v<version>-x64.exe` | Detection engine on its own, for running without the app |
+| `RustShield_<version>_x64-setup.exe` or `.msi` | Desktop app with the detection engine bundled (installer) |
+| `rustshield-engine-v<version>-x64.exe` | Detection engine on its own, with its local API |
 | `rustshield-import-hashes-v<version>-x64.exe` | Imports SHA-256 signature lists |
 | `SHA256SUMS.txt` | Checksums for every file above |
 
-Run the installer and open RustShield. Since 1.1.0 the installer includes the
-detection engine and the app starts it automatically, so there is nothing else to
-run. (Before 1.1.0, start the engine first; the app talks to it on
-`http://127.0.0.1:7878`.)
+The app talks to the engine on `http://127.0.0.1:7878` and starts it
+automatically (since 1.1.0; before that, the engine had to be started first).
+RustShield runs entirely in user mode, without a kernel driver.
 
-Windows may show a SmartScreen warning ("Windows protected your PC") because the
-installer is not yet code-signed. Check the file against `SHA256SUMS.txt`, then
-choose **More info → Run anyway**.
-
-## Detection Pipeline
+### Detection Pipeline
 
 ```
 File arrives
@@ -59,7 +124,7 @@ File arrives
 Verdict: Clean / Suspicious / Malicious  →  Malicious files are quarantined
 ```
 
-## Features
+### Feature history
 
 | Feature | Since |
 |---------|-------|
@@ -77,7 +142,7 @@ Verdict: Clean / Suspicious / Malicious  →  Malicious files are quarantined
 | Protection built into the installer and started automatically | 1.1.0 |
 | Real-time protection switch that pauses and resumes monitoring | 1.1.0 |
 
-## How it stores data
+### How it stores data
 
 Everything lives in `%ProgramData%\RustShield` (usually `C:\ProgramData\RustShield`):
 
@@ -90,7 +155,7 @@ Everything lives in `%ProgramData%\RustShield` (usually `C:\ProgramData\RustShie
 RustShield never scans this folder. Set `RUSTSHIELD_DATA_DIR` to use a different
 location (for example when testing).
 
-## Security model
+### Security model
 
 - The API listens on `127.0.0.1` only.
 - Browser requests are accepted only from the RustShield app's own origins
@@ -102,7 +167,7 @@ location (for example when testing).
 
 See [SECURITY.md](.github/SECURITY.md) to report a vulnerability.
 
-## Build from source
+### Build from source
 
 **Prerequisites:** Rust 1.87+, MSVC Build Tools, Node.js 20+, WebView2
 
@@ -122,14 +187,7 @@ Build the installers yourself: run `cargo build --release` in `rustshield` first
 Engine details, the API reference and the hash importer are in
 [`rustshield/README.md`](rustshield/README.md).
 
-## Test detection safely
-
-The [EICAR test string](https://www.eicar.org/download-anti-malware-testfile/) is a
-harmless file every antivirus treats as a threat. Windows Defender usually
-removes it before RustShield sees it, so to watch RustShield handle it, add a
-Defender exclusion for a test folder that you then scan with a custom scan.
-
-## Versioning
+### Versioning
 
 RustShield follows [Semantic Versioning](https://semver.org/):
 
@@ -143,13 +201,15 @@ Every release is tagged `vX.Y.Z`. Pushing a tag builds and publishes the release
 automatically. See [CHANGELOG.md](CHANGELOG.md) for the full history and
 [CONTRIBUTING.md](CONTRIBUTING.md#versioning-and-releases) for the release steps.
 
-## Roadmap (1.1.0 and later)
+### Roadmap
 
 - [Layer 4: ML inference (ONNX/EMBER)](https://github.com/PrahaladVK/rustshield/issues/1)
 - [Network connection monitor (IP Helper API)](https://github.com/PrahaladVK/rustshield/issues/2)
 - [Process spawn monitor (ETW/WMI)](https://github.com/PrahaladVK/rustshield/issues/3)
 - [Windows Service wrapper](https://github.com/PrahaladVK/rustshield/issues/4)
 - [ACL hardening on the quarantine folder](https://github.com/PrahaladVK/rustshield/issues/5)
+
+---
 
 ## License
 
