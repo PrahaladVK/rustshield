@@ -17,6 +17,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.0.1] — 2026-12-04
+
+### Fixed
+- Genuine Windows files (for example `apphelp.dll`) were quarantined because
+  rules that look at which Windows functions a program uses matched them.
+  Those rules now only report a file for review, and lower-severity matches
+  inside the Windows system folders are treated as clean ([#26])
+- The engine detected its own executable as malware, because the bundled
+  rules were stored inside it as plain text. They are now stored encoded and
+  decoded in memory at start-up ([#27])
+
 ## [1.0.0] — 2026-12-02
 
 First production release. The engine API, database schema and quarantine format
@@ -173,7 +184,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/PrahaladVK/rustshield/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/PrahaladVK/rustshield/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/PrahaladVK/rustshield/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/PrahaladVK/rustshield/compare/v0.1.2...v0.1.3
@@ -192,6 +204,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 [#22]: https://github.com/PrahaladVK/rustshield/issues/22
 [#23]: https://github.com/PrahaladVK/rustshield/issues/23
 [#24]: https://github.com/PrahaladVK/rustshield/issues/24
+[#26]: https://github.com/PrahaladVK/rustshield/issues/26
+[#27]: https://github.com/PrahaladVK/rustshield/issues/27
 [#1]: https://github.com/PrahaladVK/rustshield/issues/1
 [#2]: https://github.com/PrahaladVK/rustshield/issues/2
 [#3]: https://github.com/PrahaladVK/rustshield/issues/3
