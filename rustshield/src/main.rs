@@ -58,6 +58,10 @@ async fn main() {
     let cancel = Arc::new(AtomicBool::new(false));
     let scanning = Arc::new(AtomicBool::new(false));
 
+    watcher::load_protection_setting();
+    if !watcher::protection_enabled() {
+        log::warn!("Real-time protection is paused (turn it on in the app)");
+    }
     let watcher_db = db.clone();
     let watcher_yara = yara.clone();
     thread::spawn(move || {

@@ -31,6 +31,11 @@ pub fn quarantine_dir() -> PathBuf {
     data_dir().join("Quarantine")
 }
 
+/// Present while the user has paused real-time protection.
+pub fn protection_paused_marker() -> PathBuf {
+    data_dir().join("protection-paused")
+}
+
 /// Extra user rules live here; the bundled rules are compiled into the binary.
 pub fn user_rules_dir() -> PathBuf {
     data_dir().join("rules")

@@ -5,9 +5,46 @@ use crate::yara_scanner::YaraEngine;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::Path;
 use std::sync::{
+    atomic::{AtomicBool, Ordering},
     mpsc::{channel, Receiver},
     Arc,
 };
+
+static PROTECTION_ON: AtomicBool = AtomicBool::new(true);
+
+/// Whether new and changed files are checked as they appear.
+pub fn protection_enabled() -> bool {
+    PROTECTION_ON.load(Ordering::Relaxed)
+}
+
+/// Reads the saved setting; protection is on unless the user paused it.
+pub fn load_protection_setting() {
+    let paused = crate::paths::protection_paused_marker().exists();
+    PROTECTION_ON.store(!paused, Ordering::Relaxed);
+}
+
+/// Turns real-time protection on or off and remembers the choice.
+pub fn set_protection(on: bool) -> std::io::Result<()> {
+    let marker = crate::paths::protection_paused_marker();
+    if on {
+        match std::fs::remove_file(&marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    } else {
+        std::fs::write(
+            &marker,
+            b"paused by the user
+",
+        )?;
+    }
+    PROTECTION_ON.store(on, Ordering::Relaxed);
+    log::info!(
+        "Real-time protection {}",
+        if on { "turned on" } else { "paused" }
+    );
+    Ok(())
+}
 
 pub fn resolve_watch_paths() -> Vec<String> {
     let profile = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users\\Public".to_string());
@@ -55,7 +92,7 @@ pub fn watch_paths(
 }
 
 fn handle_event(event: Event, db: &Arc<SignatureDb>, yara: &Arc<YaraEngine>) {
-    if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
+    if !protection_enabled() || !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
         return;
     }
     for path in event.paths {

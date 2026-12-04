@@ -16,7 +16,7 @@ use crate::db::{ExceptionItem, QuarantineItem, SignatureDb};
 use crate::full_scan::detect_drives;
 use crate::full_scan::{lock, scan_paths, scan_running_processes, ScanProgress};
 use crate::quarantine::restore_file;
-use crate::watcher::resolve_watch_paths;
+use crate::watcher::{protection_enabled, resolve_watch_paths, set_protection};
 use crate::yara_scanner::YaraEngine;
 
 pub type SharedProgress = Arc<std::sync::Mutex<ScanProgress>>;
@@ -106,6 +106,12 @@ struct StatusResponse {
     drives: Vec<String>,
     yara_rule_files: usize,
     data_dir: String,
+    protection_enabled: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ProtectionState {
+    enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -179,7 +185,31 @@ async fn status_handler(State(s): State<AppState>) -> Json<StatusResponse> {
         drives: detect_drives(),
         yara_rule_files: s.yara.rule_files(),
         data_dir: crate::paths::data_dir().to_string_lossy().to_string(),
+        protection_enabled: protection_enabled(),
     })
+}
+
+async fn protection_get_handler() -> Json<ProtectionState> {
+    Json(ProtectionState {
+        enabled: protection_enabled(),
+    })
+}
+
+async fn protection_set_handler(Json(req): Json<ProtectionState>) -> Response {
+    match set_protection(req.enabled) {
+        Ok(()) => Json(ProtectionState {
+            enabled: protection_enabled(),
+        })
+        .into_response(),
+        Err(e) => {
+            log::error!("Cannot save the protection setting: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not save the setting",
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn progress_handler(State(s): State<AppState>) -> Json<ScanProgress> {
@@ -444,6 +474,10 @@ pub fn build_router(state: AppState) -> Router {
         .allow_headers([header::CONTENT_TYPE]);
     Router::new()
         .route("/status", get(status_handler))
+        .route(
+            "/protection",
+            get(protection_get_handler).post(protection_set_handler),
+        )
         .route("/scan", post(scan_handler))
         .route("/scan/cancel", post(cancel_scan_handler))
         .route("/scan/progress", get(progress_handler))
