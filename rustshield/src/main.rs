@@ -1,3 +1,4 @@
+mod acl;
 mod api;
 mod db;
 mod full_scan;
@@ -30,6 +31,14 @@ async fn main() {
         std::process::exit(1);
     }
     log::info!("Data folder: {}", data_dir.display());
+
+    // Also covers files quarantined by versions before 1.2.0.
+    let qdir = paths::quarantine_dir();
+    if qdir.is_dir() {
+        if let Err(e) = acl::harden_quarantine_dir(&qdir) {
+            log::warn!("Could not lock down the quarantine folder: {}", e);
+        }
+    }
 
     let db = match SignatureDb::open(paths::db_path()) {
         Ok(db) => Arc::new(db),

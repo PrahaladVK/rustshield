@@ -1,7 +1,9 @@
 // quarantine.rs — move threats to an isolated folder, log to DB, support restore
 //
 // Quarantined files are stored XOR-encoded (extension `.rsq`) so they cannot be
-// run by accident and other scanners do not keep re-detecting them. Files
+// run by accident and other scanners do not keep re-detecting them. The
+// folder's permissions (see acl.rs) also stop them being run or changed and
+// keep other users out. Files
 // quarantined by versions before 1.0.0 (extension `.quarantined`) were stored
 // as-is and are restored as-is.
 
@@ -10,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::acl;
 use crate::db::SignatureDb;
 use crate::paths;
 
@@ -42,6 +45,10 @@ fn quarantine_into(
     threat_name: &str,
 ) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
+    // Not fatal: the file is still stored encoded if this fails.
+    if let Err(e) = acl::harden_quarantine_dir(dir) {
+        log::warn!("Could not lock down the quarantine folder: {}", e);
+    }
 
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -146,6 +153,34 @@ mod tests {
 
         // Restoring again must fail cleanly.
         assert!(restore_file(id, &db).is_err());
+
+        // The restored copy is an ordinary file again.
+        assert!(fs::OpenOptions::new().append(true).open(&restored).is_ok());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quarantined_files_cannot_be_run_or_changed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = std::env::temp_dir().join(format!("rs_q_acl_{}", std::process::id()));
+        let qdir = tmp.join("q");
+        fs::create_dir_all(&tmp).unwrap();
+        let file = tmp.join("sample.bin");
+        fs::write(&file, b"test bytes for permissions").unwrap();
+
+        let db = Arc::new(SignatureDb::open_in_memory().unwrap());
+        let sha = crate::scanner::hash_file(&file).unwrap();
+        let dest = quarantine_into(&qdir, &file, &db, &sha, "Test").unwrap();
+
+        // FILE_EXECUTE
+        let run = fs::OpenOptions::new().access_mode(0x20).open(&dest);
+        assert_eq!(run.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        let write = fs::OpenOptions::new().write(true).open(&dest);
+        assert_eq!(write.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        // Reading (for restore) still works.
+        assert!(fs::read(&dest).is_ok());
+
         let _ = fs::remove_dir_all(&tmp);
     }
 }
