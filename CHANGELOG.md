@@ -13,9 +13,28 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - Network monitor: active connection tracking via the IP Helper API ([#2])
 - Process monitor: suspicious parent→child spawn detection via ETW/WMI ([#3])
 - Windows Service wrapper for background operation ([#4])
-- ACL hardening on the quarantine folder ([#5])
 
 ---
+
+## [1.2.0] — 2026-12-06
+
+### Added
+- Save report opens a Save dialog, so a report for a quick, full or custom
+  scan can be saved to any folder. RustShield remembers the last folder used
+  and names the file after the scan type and time ([#31])
+- Delete button in Quarantine that permanently removes a file from the PC,
+  after a confirmation ([#31])
+- Engine API: `DELETE /quarantine/{id}`
+
+### Security
+- The quarantine folder no longer inherits `%ProgramData%` permissions. Only
+  SYSTEM, Administrators and the account running RustShield can open it, and
+  every file in it denies execute and write to everyone, so a quarantined file
+  can't be run or altered even if renamed. Applied at start-up and whenever a
+  file is quarantined; restored files get normal permissions ([#5])
+
+### Fixed
+- Save report did nothing in the desktop app ([#31])
 
 ## [1.1.1] — 2026-12-04
 
@@ -209,7 +228,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/PrahaladVK/rustshield/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/PrahaladVK/rustshield/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/PrahaladVK/rustshield/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/PrahaladVK/rustshield/compare/v1.0.0...v1.0.1
@@ -236,6 +256,7 @@ Initial release — core engine and desktop GUI functional end-to-end.
 [#28]: https://github.com/PrahaladVK/rustshield/issues/28
 [#29]: https://github.com/PrahaladVK/rustshield/issues/29
 [#30]: https://github.com/PrahaladVK/rustshield/issues/30
+[#31]: https://github.com/PrahaladVK/rustshield/issues/31
 [#1]: https://github.com/PrahaladVK/rustshield/issues/1
 [#2]: https://github.com/PrahaladVK/rustshield/issues/2
 [#3]: https://github.com/PrahaladVK/rustshield/issues/3

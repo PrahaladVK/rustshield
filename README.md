@@ -4,7 +4,7 @@
 
 **Free, lightweight virus protection for Windows**
 
-[![Version](https://img.shields.io/badge/version-1.1.1-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-blue)](CHANGELOG.md)
 [![CI](https://github.com/PrahaladVK/rustshield/actions/workflows/ci.yml/badge.svg)](https://github.com/PrahaladVK/rustshield/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/rust-1.87%2B-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -62,6 +62,8 @@ Get-FileHash .\RustShield_*_x64-setup.exe
 | Scan one folder or file | **Scan → Custom**, then **Choose folder** or **Choose file**. |
 | See what was found | Open **Activity**. Items marked *Needs review* weren't moved; you decide. |
 | Get a file back from quarantine | **Quarantine → Restore**. Tick *Trust this file* so it isn't flagged again. |
+| Remove a threat for good | **Quarantine → Delete**. The file is permanently removed from your PC. |
+| Keep a record of a scan | When a scan finishes, choose **Save report** and pick where to save it. |
 | Stop trusting a file | **Trusted files → Stop trusting**. |
 | Pause protection | Turn off **Real-time protection** on **Home**. It stays off until you turn it back on. |
 
@@ -135,12 +137,15 @@ Verdict: Clean / Suspicious / Malicious  →  Malicious files are quarantined
 | Quick scan (folders + running processes), full scan (all drives), custom scan | 0.1.0 |
 | Quarantine + restore, encoded quarantine storage, works across drives | 0.1.0 / 0.2.0 |
 | Exception whitelist (hash + path) | 0.1.0 |
-| Scan report download (.txt) | 0.1.0 |
+| Scan report (.txt) | 0.1.0 |
 | Local API restricted to the RustShield app | 0.1.3 |
 | Installers and SHA-256 checksums on every release | 0.1.2 |
 | Redesigned app in plain language, folder/file picker for custom scans | 1.1.0 |
 | Protection built into the installer and started automatically | 1.1.0 |
 | Real-time protection switch that pauses and resumes monitoring | 1.1.0 |
+| Save scan reports anywhere with a Save dialog, for every scan type | 1.2.0 |
+| Permanently delete files from quarantine | 1.2.0 |
+| Quarantine folder locked down with Windows permissions | 1.2.0 |
 
 ### How it stores data
 
@@ -149,7 +154,7 @@ Everything lives in `%ProgramData%\RustShield` (usually `C:\ProgramData\RustShie
 | Path | Contents |
 |------|----------|
 | `rustshield_signatures.db` | Signatures, scan history, quarantine log, exceptions |
-| `Quarantine\*.rsq` | Quarantined files, XOR-encoded so they can't run |
+| `Quarantine\*.rsq` | Quarantined files, XOR-encoded so they can't run; the folder is locked to SYSTEM, Administrators and the account running RustShield |
 | `rules\*.yar` | Optional extra YARA rules, loaded at start-up |
 
 RustShield never scans this folder. Set `RUSTSHIELD_DATA_DIR` to use a different
@@ -164,6 +169,10 @@ location (for example when testing).
   add exceptions or restore quarantined files.
 - Quarantined files are stored encoded, and restoring never overwrites an
   existing file.
+- The quarantine folder doesn't inherit `%ProgramData%` permissions: only
+  SYSTEM, Administrators and the account running RustShield can open it, and
+  every file in it denies execute and write to everyone, including its owner
+  (check with `icacls C:\ProgramData\RustShield\Quarantine`).
 
 See [SECURITY.md](.github/SECURITY.md) to report a vulnerability.
 
@@ -207,7 +216,6 @@ automatically. See [CHANGELOG.md](CHANGELOG.md) for the full history and
 - [Network connection monitor (IP Helper API)](https://github.com/PrahaladVK/rustshield/issues/2)
 - [Process spawn monitor (ETW/WMI)](https://github.com/PrahaladVK/rustshield/issues/3)
 - [Windows Service wrapper](https://github.com/PrahaladVK/rustshield/issues/4)
-- [ACL hardening on the quarantine folder](https://github.com/PrahaladVK/rustshield/issues/5)
 
 ---
 
