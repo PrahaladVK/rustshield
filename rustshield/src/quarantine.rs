@@ -124,6 +124,29 @@ pub fn restore_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Resul
     Ok(item.original_path)
 }
 
+/// Permanently delete a quarantined file. Its history stays in the log.
+pub fn delete_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Result<()> {
+    let item = db
+        .get_quarantine_item(quarantine_item_id)
+        .map_err(|e| io::Error::other(e.to_string()))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Quarantine entry not found"))?;
+
+    match fs::remove_file(&item.quarantine_path) {
+        Ok(()) => {}
+        // Already gone from disk: still clear the entry.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    db.mark_deleted(quarantine_item_id)
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    log::info!(
+        "Deleted quarantined file '{}' (was '{}')",
+        item.quarantine_path,
+        item.original_path
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,6 +182,31 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    #[test]
+    fn delete_removes_the_file_and_the_entry() {
+        let tmp = std::env::temp_dir().join(format!("rs_q_del_{}", std::process::id()));
+        let qdir = tmp.join("q");
+        fs::create_dir_all(&tmp).unwrap();
+        let file = tmp.join("sample.bin");
+        fs::write(&file, b"test bytes to delete").unwrap();
+
+        let db = Arc::new(SignatureDb::open_in_memory().unwrap());
+        let sha = crate::scanner::hash_file(&file).unwrap();
+        let dest = quarantine_into(&qdir, &file, &db, &sha, "Test").unwrap();
+        let id = db.get_quarantine_items().unwrap()[0].id;
+
+        delete_file(id, &db).unwrap();
+        assert!(!dest.exists(), "quarantined copy should be gone");
+        assert!(!file.exists(), "original must not come back");
+        assert!(db.get_quarantine_items().unwrap().is_empty());
+        assert!(
+            restore_file(id, &db).is_err(),
+            "deleted files can't be restored"
+        );
+        assert!(delete_file(id, &db).is_err());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
     #[cfg(windows)]
     #[test]
     fn quarantined_files_cannot_be_run_or_changed() {
@@ -181,6 +229,8 @@ mod tests {
         // Reading (for restore) still works.
         assert!(fs::read(&dest).is_ok());
 
+        let id = db.get_quarantine_items().unwrap()[0].id;
+        delete_file(id, &db).unwrap();
         let _ = fs::remove_dir_all(&tmp);
     }
 }

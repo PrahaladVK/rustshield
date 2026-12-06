@@ -51,6 +51,7 @@ are accepted only from `tauri://localhost`, `http://tauri.localhost`,
 | GET | `/detections?page=0&per_page=50` | Detection history |
 | GET | `/quarantine` | Quarantined files |
 | POST | `/quarantine/restore` | `{"id": 1, "add_exception": true}` |
+| DELETE | `/quarantine/{id}` | Permanently delete a quarantined file; `404` if it isn't in quarantine |
 | GET / POST | `/exceptions` | List / add (`sha256` and/or `file_path` required) |
 | DELETE | `/exceptions/{id}` | Remove an exception |
 

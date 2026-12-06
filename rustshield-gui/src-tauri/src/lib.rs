@@ -48,6 +48,21 @@ fn start_engine() -> Result<(), String> {
     spawn_engine()
 }
 
+/// Writes a scan report to the place the user picked in the Save dialog.
+/// Only plain-text (.txt) files can be written.
+#[tauri::command]
+fn save_text_file(path: String, contents: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    let is_txt = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    if !is_txt {
+        return Err("Reports can only be saved as .txt files.".into());
+    }
+    std::fs::write(p, contents).map_err(|e| format!("The report couldn't be saved ({e})."))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if let Err(e) = spawn_engine() {
@@ -55,7 +70,32 @@ pub fn run() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![start_engine])
+        .invoke_handler(tauri::generate_handler![start_engine, save_text_file])
         .run(tauri::generate_context!())
         .expect("error while running RustShield");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::save_text_file;
+
+    #[test]
+    fn saves_text_reports_and_refuses_other_files() {
+        let dir = std::env::temp_dir().join(format!("rs_report_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let ok = dir.join("RustShield quick scan report.TXT");
+        save_text_file(ok.to_string_lossy().into(), "report body".into()).unwrap();
+        assert_eq!(std::fs::read_to_string(&ok).unwrap(), "report body");
+
+        for bad in ["report.exe", "report", "report.txt.bat"] {
+            let p = dir.join(bad);
+            assert!(save_text_file(p.to_string_lossy().into(), "x".into()).is_err());
+            assert!(!p.exists(), "{bad} must not be written");
+        }
+
+        let missing = dir.join("no-such-folder").join("r.txt");
+        assert!(save_text_file(missing.to_string_lossy().into(), "x".into()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

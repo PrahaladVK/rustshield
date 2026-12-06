@@ -15,7 +15,7 @@ use tower_http::cors::CorsLayer;
 use crate::db::{ExceptionItem, QuarantineItem, SignatureDb};
 use crate::full_scan::detect_drives;
 use crate::full_scan::{lock, scan_paths, scan_running_processes, ScanProgress};
-use crate::quarantine::restore_file;
+use crate::quarantine::{delete_file, restore_file};
 use crate::watcher::{protection_enabled, resolve_watch_paths, set_protection};
 use crate::yara_scanner::YaraEngine;
 
@@ -432,6 +432,26 @@ async fn restore_handler(
     }
 }
 
+async fn quarantine_delete_handler(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match delete_file(id, &s.db) {
+        Ok(()) => Json(serde_json::json!({ "deleted": true })).into_response(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            (StatusCode::NOT_FOUND, "not in quarantine").into_response()
+        }
+        Err(e) => {
+            log::error!("Delete from quarantine failed: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not delete the file",
+            )
+                .into_response()
+        }
+    }
+}
+
 async fn exceptions_list_handler(State(s): State<AppState>) -> Json<Vec<ExceptionItem>> {
     Json(s.db.get_exceptions().unwrap_or_default())
 }
@@ -485,6 +505,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/detections", get(detections_handler))
         .route("/quarantine", get(quarantine_list_handler))
         .route("/quarantine/restore", post(restore_handler))
+        .route("/quarantine/:id", delete(quarantine_delete_handler))
         .route(
             "/exceptions",
             get(exceptions_list_handler).post(add_exception_handler),

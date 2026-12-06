@@ -189,6 +189,15 @@ impl SignatureDb {
             Ok(None)
         }
     }
+    /// restored = 2 marks a file deleted from quarantine; it no longer lists.
+    pub fn mark_deleted(&self, id: i64) -> Result<()> {
+        let c = self.lock();
+        c.execute(
+            "UPDATE quarantine_log SET restored=2 WHERE id=?1",
+            params![id],
+        )?;
+        Ok(())
+    }
     pub fn mark_restored(&self, id: i64) -> Result<()> {
         let c = self.lock();
         c.execute(

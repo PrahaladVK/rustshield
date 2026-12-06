@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  api, inDesktopApp, pickPath, startService,
+  api, inDesktopApp, pickPath, saveTextFile, startService,
   type AllowedItem, type Detection, type Progress, type QuarantineItem, type Report, type ScanResult, type Status,
 } from "./api";
-import { ago, duration, fileName, folderOf, placeLabel, plural, threatInfo, when } from "./words";
+import { ago, duration, fileName, folderOf, friendlyPlace, placeLabel, plural, threatInfo, when } from "./words";
 
-const VERSION = "1.1.1";
+const VERSION = "1.2.0";
 const PAGE_SIZE = 50;
 
 type View = "home" | "scan" | "activity" | "quarantine" | "trusted";
@@ -37,6 +37,7 @@ const P = {
   heart: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z",
   info: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 16v-4", "M12 8h.01"],
   chevron: "M6 9l6 6 6-6",
+  trash: ["M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "M10 11v6", "M14 11v6"],
 };
 function Icon({ d, size = 18, stroke = 1.8 }: { d: string | string[]; size?: number; stroke?: number }) {
   return (
@@ -110,12 +111,6 @@ function reportText(r: Report, label: string, finished: Date): string {
   out.push(`RustShield ${VERSION}`);
   return out.join("\r\n");
 }
-function saveText(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url; a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 function loadLastScan(): LastScan | null {
   try { return JSON.parse(localStorage.getItem("lastScan") ?? "null"); } catch { return null; }
@@ -138,7 +133,7 @@ export default function App() {
   const [target, setTarget] = useState("");
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [result, setResult] = useState<{ res: ScanResult; report: Report | null; label: string; at: Date } | null>(null);
+  const [result, setResult] = useState<{ res: ScanResult; report: Report | null; label: string; at: Date; kind: ScanKind } | null>(null);
   const [lastScan, setLastScan] = useState<LastScan | null>(loadLastScan);
 
   const [toasts, setToasts] = useState<{ id: number; text: string; bad?: boolean }[]>([]);
@@ -231,7 +226,7 @@ export default function App() {
       const res = await api.scan(k === "quick" ? "__QUICK__" : k === "full" ? "__FULL__" : path.trim());
       const report = await api.report().catch(() => null);
       const at = new Date();
-      setResult({ res, report, label, at });
+      setResult({ res, report, label, at, kind: k });
       const ls: LastScan = { at: at.toISOString(), label, files: res.files_scanned, threats: res.threats_found, cancelled: res.cancelled };
       setLastScan(ls);
       try { localStorage.setItem("lastScan", JSON.stringify(ls)); } catch { /* not saved */ }
@@ -254,6 +249,24 @@ export default function App() {
     } catch { toast("Couldn't open the file picker.", true); }
   };
 
+  // ── Saving a scan report ───────────────────────────────────────────────
+  const saveReport = async () => {
+    if (!result?.report) return;
+    const kindName = result.kind === "quick" ? "quick scan" : result.kind === "full" ? "full scan" : "custom scan";
+    const stamp = `${result.at.getFullYear()}-${String(result.at.getMonth() + 1).padStart(2, "0")}-${String(result.at.getDate()).padStart(2, "0")} ${String(result.at.getHours()).padStart(2, "0")}.${String(result.at.getMinutes()).padStart(2, "0")}`;
+    let lastFolder: string | undefined;
+    try { lastFolder = localStorage.getItem("reportFolder") ?? undefined; } catch { /* none */ }
+    try {
+      const saved = await saveTextFile(`RustShield ${kindName} report ${stamp}.txt`, reportText(result.report, result.label, result.at), lastFolder);
+      if (!saved) return; // cancelled
+      if (inDesktopApp()) {
+        const folder = saved.replace(/[\/][^\/]*$/, "");
+        try { localStorage.setItem("reportFolder", folder); } catch { /* not remembered */ }
+        toast(`Report saved to ${friendlyPlace(folder)}.`);
+      } else toast("Report downloaded.");
+    } catch { toast("The report couldn't be saved there. Try another folder.", true); }
+  };
+
   // ── Quarantine & trusted files ─────────────────────────────────────────
   const [restoring, setRestoring] = useState<QuarantineItem | null>(null);
   const [trustAfterRestore, setTrustAfterRestore] = useState(false);
@@ -267,6 +280,17 @@ export default function App() {
         refreshQuarantine(); refreshTrusted();
       } else toast(/exist/i.test(r.message ?? "") ? "A file with that name is already there, so it wasn't replaced." : "The file couldn't be restored.", true);
     } catch { toast("The file couldn't be restored.", true); }
+  };
+
+  const [deleting, setDeleting] = useState<QuarantineItem | null>(null);
+  const doDelete = async () => {
+    const item = deleting; if (!item) return;
+    setDeleting(null);
+    try {
+      await api.remove(item.id);
+      toast(`${fileName(item.original_path)} was deleted from your PC.`);
+      refreshQuarantine();
+    } catch { toast("The file couldn't be deleted. Try again.", true); }
   };
 
   const [trusting, setTrusting] = useState<Detection | null>(null);
@@ -332,7 +356,7 @@ export default function App() {
             kind={kind} setKind={setKind} target={target} setTarget={setTarget} online={!!online}
             scanning={scanning} progress={progress} result={result} status={status}
             onRun={() => runScan(kind)} onStop={stopScan} onBrowse={browse}
-            onSaveReport={() => result?.report && saveText(`RustShield scan report ${result.at.toISOString().slice(0, 10)}.txt`, reportText(result.report, result.label, result.at))}
+            onSaveReport={saveReport}
             go={setView}
           />
         )}
@@ -340,7 +364,7 @@ export default function App() {
           <ActivityView items={activity} total={activityTotal} onMore={loadMoreActivity} onTrust={setTrusting} trusted={trusted} />
         )}
         {view === "quarantine" && (
-          <QuarantineView items={quarantine} onRestore={(q) => { setTrustAfterRestore(false); setRestoring(q); }} />
+          <QuarantineView items={quarantine} onRestore={(q) => { setTrustAfterRestore(false); setRestoring(q); }} onDelete={setDeleting} />
         )}
         {view === "trusted" && <TrustedView items={trusted} onRemove={untrust} />}
       </main>
@@ -360,6 +384,20 @@ export default function App() {
           <div className="dialog-actions">
             <button className="btn" onClick={() => setRestoring(null)} autoFocus>Keep it blocked</button>
             <button className="btn danger" onClick={doRestore}>Restore file</button>
+          </div>
+        </Dialog>
+      )}
+
+      {deleting && (
+        <Dialog onClose={() => setDeleting(null)}>
+          <div className="row-icon bad"><Icon d={P.trash} /></div>
+          <h2>Delete {fileName(deleting.original_path)}?</h2>
+          <p>
+            This permanently removes the file from your PC. You won't be able to get it back.
+          </p>
+          <div className="dialog-actions">
+            <button className="btn" onClick={() => setDeleting(null)} autoFocus>Keep it</button>
+            <button className="btn danger" onClick={doDelete}>Delete file</button>
           </div>
         </Dialog>
       )}
@@ -510,7 +548,7 @@ function ActivityRow({ d, action }: { d: Detection; action?: ReactNode }) {
 // ── Scan ──────────────────────────────────────────────────────────────────
 function ScanView(p: {
   kind: ScanKind; setKind: (k: ScanKind) => void; target: string; setTarget: (t: string) => void; online: boolean;
-  scanning: boolean; progress: Progress | null; result: { res: ScanResult; report: Report | null; label: string; at: Date } | null;
+  scanning: boolean; progress: Progress | null; result: { res: ScanResult; report: Report | null; label: string; at: Date; kind: ScanKind } | null;
   status: Status | null; onRun: () => void; onStop: () => void; onBrowse: (w: "folder" | "file") => void;
   onSaveReport: () => void; go: (v: View) => void;
 }) {
@@ -689,12 +727,12 @@ function ActivityView({ items, total, onMore, onTrust, trusted }: { items: Detec
 }
 
 // ── Quarantine ────────────────────────────────────────────────────────────
-function QuarantineView({ items, onRestore }: { items: QuarantineItem[]; onRestore: (q: QuarantineItem) => void }) {
+function QuarantineView({ items, onRestore, onDelete }: { items: QuarantineItem[]; onRestore: (q: QuarantineItem) => void; onDelete: (q: QuarantineItem) => void }) {
   return (
     <div className="page">
       <div className="page-head">
         <h1>Quarantine</h1>
-        <p>Harmful files RustShield has locked away. They can't open or run while they're here, so they can't harm your PC.</p>
+        <p>Harmful files RustShield has locked away. They can't open or run while they're here, so they can't harm your PC. Restore a file you know is safe, or delete it for good.</p>
       </div>
       <section className="card">
         {items.length === 0
@@ -713,6 +751,7 @@ function QuarantineView({ items, onRestore }: { items: QuarantineItem[]; onResto
                       <span className="pill bad" title={t.about}>{t.name}</span>
                       <span className="row-time">{when(q.quarantined_at)}</span>
                       <button className="btn sm" onClick={() => onRestore(q)}><Icon d={P.undo} size={15} />Restore</button>
+                      <button className="btn sm danger-ghost" onClick={() => onDelete(q)} aria-label={`Delete ${fileName(q.original_path)}`}><Icon d={P.trash} size={15} />Delete</button>
                     </div>
                   </div>
                 );

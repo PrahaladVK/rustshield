@@ -57,6 +57,8 @@ export const api = {
   quarantine: () => req<QuarantineItem[]>("/quarantine"),
   restore: (id: number, trust: boolean) =>
     post<{ success: boolean; message?: string }>("/quarantine/restore", { id, add_exception: trust }),
+  /** Permanently delete a quarantined file from the PC. */
+  remove: (id: number) => req<{ deleted: boolean }>(`/quarantine/${id}`, { method: "DELETE" }),
   allowed: () => req<AllowedItem[]>("/exceptions"),
   allow: (item: { sha256?: string; file_path?: string; file_name: string; reason: string }) =>
     post<unknown>("/exceptions", item),
@@ -79,4 +81,29 @@ export async function pickPath(kind: "folder" | "file"): Promise<string | null> 
     title: kind === "folder" ? "Choose a folder to scan" : "Choose a file to scan",
   });
   return typeof picked === "string" ? picked : null;
+}
+
+/**
+ * Save a text file where the user chooses. Returns the full path it was saved
+ * to, or null if the user cancelled. In a plain browser it falls back to a
+ * download and returns the file name.
+ */
+export async function saveTextFile(suggestedName: string, text: string, startFolder?: string): Promise<string | null> {
+  if (!inDesktopApp()) {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = suggestedName; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return suggestedName;
+  }
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const { invoke } = await import("@tauri-apps/api/core");
+  const path = await save({
+    title: "Save scan report",
+    defaultPath: startFolder ? `${startFolder}\${suggestedName}` : suggestedName,
+    filters: [{ name: "Text file", extensions: ["txt"] }],
+  });
+  if (!path) return null;
+  await invoke("save_text_file", { path, contents: text });
+  return path;
 }
