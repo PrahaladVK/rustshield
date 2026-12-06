@@ -73,6 +73,12 @@ export async function startService(): Promise<void> {
   await invoke("start_engine");
 }
 
+/** Looks for a newer version. The app shows its own dialogs with the result. */
+export async function checkForUpdates(): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("check_for_updates");
+}
+
 export async function pickPath(kind: "folder" | "file"): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({

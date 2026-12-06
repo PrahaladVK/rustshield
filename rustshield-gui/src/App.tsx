@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  api, inDesktopApp, pickPath, saveTextFile, startService,
+  api, checkForUpdates, inDesktopApp, pickPath, saveTextFile, startService,
   type AllowedItem, type Detection, type Progress, type QuarantineItem, type Report, type ScanResult, type Status,
 } from "./api";
 import { ago, duration, fileName, folderOf, friendlyPlace, placeLabel, plural, threatInfo, when } from "./words";
@@ -338,7 +338,12 @@ export default function App() {
         </nav>
         <div className="sidebar-foot">
           <div className="foot-state"><span className={`dot ${tone}`} />{stateLabel}</div>
-          <div className="foot-version">Version {VERSION}</div>
+          <div className="foot-version">
+            Version {VERSION}
+            {inDesktopApp() && (
+              <button className="foot-update" onClick={() => checkForUpdates().catch(() => {})}>Check for updates</button>
+            )}
+          </div>
         </div>
       </aside>
 

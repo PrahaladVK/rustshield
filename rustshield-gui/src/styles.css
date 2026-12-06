@@ -95,6 +95,8 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .dot.good { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); } .dot.idle { background: var(--faint); }
 .foot-version { color: var(--faint); font-size: 12px; margin-top: 4px; }
+.foot-update { display: block; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.foot-update:hover { text-decoration: underline; }
 
 .main { flex: 1; overflow-y: auto; }
 .page { max-width: 920px; margin: 0 auto; padding: 32px 36px 48px; display: flex; flex-direction: column; gap: 20px; }

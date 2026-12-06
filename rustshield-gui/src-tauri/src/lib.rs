@@ -3,6 +3,8 @@
 // This file starts that service in the background when the app opens, so
 // users never have to start it themselves.
 
+mod updater;
+
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -68,9 +70,17 @@ pub fn run() {
     if let Err(e) = spawn_engine() {
         eprintln!("{e}");
     }
-    tauri::Builder::default()
+    updater::plugins(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![start_engine, save_text_file])
+        .setup(|app| {
+            updater::check_on_start(app.handle());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            start_engine,
+            save_text_file,
+            updater::check_for_updates
+        ])
         .run(tauri::generate_context!())
         .expect("error while running RustShield");
 }

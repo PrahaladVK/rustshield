@@ -200,7 +200,12 @@ git push origin main vX.Y.Z
 
 The **Release** workflow checks the tag matches every manifest, runs the tests,
 builds the engine, importer and installers, and publishes the GitHub release with
-that version's changelog section and `SHA256SUMS.txt`.
+that version's changelog section and `SHA256SUMS.txt`. It also signs the
+installers and publishes `latest.json`, which installed apps read to find
+updates. Signing needs the `TAURI_SIGNING_PRIVATE_KEY` repository secret (the
+private half of the key whose public half is in `tauri.conf.json`); the
+workflow stops if it's missing. Keep a backup of that key: without it,
+installed copies can't receive updates.
 
 ---
 

@@ -43,6 +43,15 @@ jobs:
           echo "tag=$TAG engine=$ENGINE gui=$GUI tauri=$TAURI"
           [ "$TAG" = "$ENGINE" ] && [ "$TAG" = "$GUI" ] && [ "$TAG" = "$TAURI" ]
 
+      - name: Check the update signing key is set
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY repository secret. Without it installed apps can't receive this update."
+            exit 1
+          fi
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+
       - name: Test engine
         run: cargo test --locked
         working-directory: rustshield
@@ -56,6 +65,10 @@ jobs:
           for i in 1 2 3; do npm ci && break; [ "$i" = 3 ] && exit 1; echo "npm ci failed, retrying in 20s"; sleep 20; done
           npx tauri build
         working-directory: rustshield-gui
+        env:
+          # Signs the update files; the app only installs updates signed with this key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
 
       - name: Collect release files
         run: |
@@ -65,7 +78,34 @@ jobs:
           cp rustshield/target/release/import_hashes.exe    "dist/rustshield-import-hashes-${V}-x64.exe"
           cp rustshield-gui/src-tauri/target/release/bundle/msi/*.msi       dist/
           cp rustshield-gui/src-tauri/target/release/bundle/nsis/*-setup.exe dist/
+          cp rustshield-gui/src-tauri/target/release/bundle/msi/*.msi.sig        dist/
+          cp rustshield-gui/src-tauri/target/release/bundle/nsis/*-setup.exe.sig dist/
           cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Write the update manifest (latest.json)
+        run: |
+          # Installed apps read this from the latest release to find updates.
+          node -e '
+            const fs = require("fs");
+            const v = process.env.GITHUB_REF_NAME;
+            const base = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${v}/`;
+            const files = fs.readdirSync("dist");
+            const entry = (suffix) => {
+              const name = files.find((f) => f.endsWith(suffix));
+              if (!name) throw new Error("missing " + suffix);
+              return { url: base + encodeURIComponent(name), signature: fs.readFileSync("dist/" + name + ".sig", "utf8").trim() };
+            };
+            const nsis = entry("-setup.exe"), msi = entry(".msi");
+            const manifest = {
+              version: v.replace(/^v/, ""),
+              notes: "See https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases/tag/" + v,
+              pub_date: new Date().toISOString(),
+              platforms: { "windows-x86_64": nsis, "windows-x86_64-nsis": nsis, "windows-x86_64-msi": msi },
+            };
+            fs.writeFileSync("dist/latest.json", JSON.stringify(manifest, null, 2) + "
+");
+          '
+          cat dist/latest.json
 
       - name: Release notes from CHANGELOG
         run: |
