@@ -72,7 +72,9 @@ jobs:
       - name: Add the updater to the desktop app
         if: ${{ !inputs.engine_only }}
         run: |
-          node main-branch/scripts/add-updater.mjs             main-branch/rustshield-gui/src-tauri/src/updater.rs             main-branch/rustshield-gui/src-tauri/tauri.conf.json
+          node main-branch/scripts/add-updater.mjs \
+            main-branch/rustshield-gui/src-tauri/src/updater.rs \
+            main-branch/rustshield-gui/src-tauri/tauri.conf.json
 
       - name: Build engine
         run: cargo build --release

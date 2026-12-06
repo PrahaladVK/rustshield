@@ -102,8 +102,7 @@ jobs:
               pub_date: new Date().toISOString(),
               platforms: { "windows-x86_64": nsis, "windows-x86_64-nsis": nsis, "windows-x86_64-msi": msi },
             };
-            fs.writeFileSync("dist/latest.json", JSON.stringify(manifest, null, 2) + "
-");
+            fs.writeFileSync("dist/latest.json", JSON.stringify(manifest, null, 2) + "\n");
           '
           cat dist/latest.json
 
