@@ -30,6 +30,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   Copies downloaded before 1.3.0 can't update themselves; install the latest
   version over them once ([#32])
 
+### Changed
+- One setup installs everything. `RustShield_<version>_x64-setup.exe` (or the
+  `.msi`) installs the app together with its protection service (the
+  engine), and opening RustShield starts both; there is nothing else to
+  download or run. The separate `rustshield-engine` download is only for
+  developers who want to run the engine on its own
+
 ### Fixed
 - Installing over or uninstalling RustShield while protection was running
   could fail or leave the old protection service behind. The installer, the
