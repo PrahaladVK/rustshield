@@ -16,6 +16,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.3.0] — 2026-12-06
+
+### Added
+- RustShield updates itself. When the app opens it checks for a newer
+  version and offers to install it; **Check for updates** in the sidebar
+  checks on demand. The installer closes the app, updates it and opens it
+  again, and quarantine, trusted files and history are kept ([#32])
+- Every update is signed, and the app refuses any download whose signature
+  doesn't match ([#32])
+- Older versions' downloads (1.0.0 to 1.2.0 and the 0.x previews with an app)
+  were rebuilt with the updater, so they can update to the latest version too.
+  Copies downloaded before 1.3.0 can't update themselves; install the latest
+  version over them once ([#32])
+
+### Fixed
+- Installing over or uninstalling RustShield while protection was running
+  could fail or leave the old protection service behind. The installer, the
+  uninstaller and the updater now stop it first ([#32])
+
 ## [1.2.0] — 2026-12-06
 
 ### Added
@@ -228,7 +247,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/PrahaladVK/rustshield/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/PrahaladVK/rustshield/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/PrahaladVK/rustshield/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/PrahaladVK/rustshield/compare/v1.0.1...v1.1.0
@@ -257,6 +277,7 @@ Initial release — core engine and desktop GUI functional end-to-end.
 [#29]: https://github.com/PrahaladVK/rustshield/issues/29
 [#30]: https://github.com/PrahaladVK/rustshield/issues/30
 [#31]: https://github.com/PrahaladVK/rustshield/issues/31
+[#32]: https://github.com/PrahaladVK/rustshield/issues/32
 [#1]: https://github.com/PrahaladVK/rustshield/issues/1
 [#2]: https://github.com/PrahaladVK/rustshield/issues/2
 [#3]: https://github.com/PrahaladVK/rustshield/issues/3

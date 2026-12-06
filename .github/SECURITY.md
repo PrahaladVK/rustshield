@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 1.2.x   | <img src="../docs/icons/circle-check.svg" width="16" height="16" alt="" align="top"> Supported |
-| 1.0.x – 1.1.x | <img src="../docs/icons/triangle-alert.svg" width="16" height="16" alt="" align="top"> Security fixes only — please upgrade to 1.2 |
+| 1.3.x   | <img src="../docs/icons/circle-check.svg" width="16" height="16" alt="" align="top"> Supported |
+| 1.0.x – 1.2.x | <img src="../docs/icons/triangle-alert.svg" width="16" height="16" alt="" align="top"> Security fixes only — please upgrade to 1.3 |
 | < 1.0   | <img src="../docs/icons/circle-x.svg" width="16" height="16" alt="" align="top"> Not supported — please upgrade (0.1.2 and earlier expose the local API to any website) |
 
 ## Scope
