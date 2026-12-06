@@ -40,7 +40,9 @@ your computer.
 ## Install
 
 1. Go to the [latest release](https://github.com/PrahaladVK/rustshield/releases/latest).
-2. Under **Assets**, download `RustShield_<version>_x64-setup.exe`.
+2. Under **Assets**, download `RustShield_<version>_x64-setup.exe`. It's the
+   only file you need: it installs the app and the protection that runs
+   behind it. The other files are for developers.
 3. Open the file you downloaded and follow the steps.
 4. Open **RustShield** from the Start menu. Protection turns on by itself.
 
@@ -52,6 +54,20 @@ your download wasn't changed along the way, compare it with the checksums in
 ```powershell
 Get-FileHash .\RustShield_*_x64-setup.exe
 ```
+
+## Updates
+
+RustShield checks for a newer version each time it opens. When there is one,
+it asks if you want to update; choose **Update now** and it closes, updates
+and opens again by itself. Your quarantine, trusted files and history are
+kept. You can also choose **Check for updates** at the bottom of the sidebar.
+
+Updates are signed, and RustShield refuses any update whose signature doesn't
+match, so a tampered download can't be installed.
+
+Copies of RustShield downloaded before 6 December 2026 can't update
+themselves. Install the latest version over them once (step 1 above) and
+updates are automatic from then on.
 
 ## Using RustShield
 
@@ -65,6 +81,7 @@ Get-FileHash .\RustShield_*_x64-setup.exe
 | Remove a threat for good | **Quarantine → Delete**. The file is permanently removed from your PC. |
 | Keep a record of a scan | When a scan finishes, choose **Save report** and pick where to save it. |
 | Stop trusting a file | **Trusted files → Stop trusting**. |
+| Update RustShield | Choose **Update now** when asked, or **Check for updates** in the sidebar. |
 | Pause protection | Turn off **Real-time protection** on **Home**. It stays off until you turn it back on. |
 
 ## Questions
@@ -104,7 +121,8 @@ The sections below explain how RustShield works and how to build it.
 | `RustShield_<version>_x64-setup.exe` or `.msi` | Desktop app with the detection engine bundled (installer) |
 | `rustshield-engine-v<version>-x64.exe` | Detection engine on its own, with its local API |
 | `rustshield-import-hashes-v<version>-x64.exe` | Imports SHA-256 signature lists |
-| `SHA256SUMS.txt` | Checksums for every file above |
+| `*.sig`, `latest.json` | Update signatures and the update manifest the app reads |
+| `SHA256SUMS.txt` | Checksums for the installers and programs |
 
 The app talks to the engine on `http://127.0.0.1:7878` and starts it
 automatically (since 1.1.0; before that, the engine had to be started first).
@@ -146,6 +164,7 @@ Verdict: Clean / Suspicious / Malicious  →  Malicious files are quarantined
 | Save scan reports anywhere with a Save dialog, for every scan type | 1.2.0 |
 | Permanently delete files from quarantine | 1.2.0 |
 | Quarantine folder locked down with Windows permissions | 1.2.0 |
+| Updates itself from GitHub releases, with signed updates | 1.3.0 |
 
 ### How it stores data
 
@@ -173,6 +192,10 @@ location (for example when testing).
   SYSTEM, Administrators and the account running RustShield can open it, and
   every file in it denies execute and write to everyone, including its owner
   (check with `icacls C:\ProgramData\RustShield\Quarantine`).
+
+- Updates come from this repository's latest release and must be signed
+  with the project's update key; the public half is in
+  `rustshield-gui/src-tauri/tauri.conf.json`. Anything else is refused.
 
 See [SECURITY.md](.github/SECURITY.md) to report a vulnerability.
 
