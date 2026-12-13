@@ -4,6 +4,7 @@ mod db;
 mod full_scan;
 mod paths;
 mod process_scan;
+mod protect;
 mod quarantine;
 mod scanner;
 mod watcher;

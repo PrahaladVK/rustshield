@@ -1,11 +1,11 @@
-// quarantine.rs — move threats to an isolated folder, log to DB, support restore
+// Moves threats into an isolated folder, logs them, and restores or deletes
+// them on request.
 //
 // Quarantined files are stored XOR-encoded (extension `.rsq`) so they cannot be
 // run by accident and other scanners do not keep re-detecting them. The
 // folder's permissions (see acl.rs) also stop them being run or changed and
-// keep other users out. Files
-// quarantined by versions before 1.0.0 (extension `.quarantined`) were stored
-// as-is and are restored as-is.
+// keep other users out. Files quarantined by versions before 1.0.0 (extension
+// `.quarantined`) were stored as-is and are restored as-is.
 
 use std::fs;
 use std::io;
@@ -13,15 +13,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::acl;
-use crate::db::SignatureDb;
+use crate::db::{QuarantineItem, SignatureDb};
 use crate::paths;
 
 const XOR_KEY: u8 = 0xA5;
 const ENCODED_EXT: &str = "rsq";
 
 fn xor_in_place(data: &mut [u8]) {
-    for b in data.iter_mut() {
-        *b ^= XOR_KEY;
+    for byte in data.iter_mut() {
+        *byte ^= XOR_KEY;
     }
 }
 
@@ -50,12 +50,13 @@ fn quarantine_into(
         log::warn!("Could not lock down the quarantine folder: {}", e);
     }
 
-    let ts = std::time::SystemTime::now()
+    // Unique even if the same file is quarantined twice.
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let prefix: String = sha256.chars().take(16).collect();
-    let dest = dir.join(format!("{}_{}.{}", prefix, ts, ENCODED_EXT));
+    let hash_prefix: String = sha256.chars().take(16).collect();
+    let dest = dir.join(format!("{hash_prefix}_{nanos}.{ENCODED_EXT}"));
 
     let mut data = fs::read(path)?;
     xor_in_place(&mut data);
@@ -81,39 +82,43 @@ fn quarantine_into(
     Ok(dest)
 }
 
+/// The entry for a file that is still in quarantine.
+fn find_item(id: i64, db: &SignatureDb) -> io::Result<QuarantineItem> {
+    db.get_quarantine_item(id)
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Quarantine entry not found"))
+}
+
 /// Restore a quarantined file to its original location.
 /// Refuses to overwrite a file that now exists at that location.
 pub fn restore_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Result<String> {
-    let item = db
-        .get_quarantine_item(quarantine_item_id)
-        .map_err(|e| io::Error::other(e.to_string()))?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Quarantine entry not found"))?;
+    let item = find_item(quarantine_item_id, db)?;
 
-    let qpath = Path::new(&item.quarantine_path);
-    if !qpath.exists() {
+    let stored = Path::new(&item.quarantine_path);
+    if !stored.exists() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "Quarantined file is missing from disk",
         ));
     }
 
-    let orig = Path::new(&item.original_path);
-    if orig.exists() {
+    let original = Path::new(&item.original_path);
+    if original.exists() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "A file already exists at the original location",
         ));
     }
-    if let Some(parent) = orig.parent() {
+    if let Some(parent) = original.parent() {
         fs::create_dir_all(parent)?;
     }
 
-    let mut data = fs::read(qpath)?;
-    if qpath.extension().and_then(|e| e.to_str()) == Some(ENCODED_EXT) {
+    let mut data = fs::read(stored)?;
+    if stored.extension().and_then(|e| e.to_str()) == Some(ENCODED_EXT) {
         xor_in_place(&mut data);
     }
-    fs::write(orig, &data)?;
-    fs::remove_file(qpath)?;
+    fs::write(original, &data)?;
+    fs::remove_file(stored)?;
 
     let _ = db.mark_restored(quarantine_item_id);
     log::info!(
@@ -126,10 +131,7 @@ pub fn restore_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Resul
 
 /// Permanently delete a quarantined file. Its history stays in the log.
 pub fn delete_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Result<()> {
-    let item = db
-        .get_quarantine_item(quarantine_item_id)
-        .map_err(|e| io::Error::other(e.to_string()))?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Quarantine entry not found"))?;
+    let item = find_item(quarantine_item_id, db)?;
 
     match fs::remove_file(&item.quarantine_path) {
         Ok(()) => {}
@@ -138,7 +140,7 @@ pub fn delete_file(quarantine_item_id: i64, db: &Arc<SignatureDb>) -> io::Result
         Err(e) => return Err(e),
     }
     db.mark_deleted(quarantine_item_id)
-        .map_err(|e| io::Error::other(e.to_string()))?;
+        .map_err(io::Error::other)?;
     log::info!(
         "Deleted quarantined file '{}' (was '{}')",
         item.quarantine_path,

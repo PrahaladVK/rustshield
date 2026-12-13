@@ -34,3 +34,6 @@ windows = { version = "0.58", features = [
 [[bin]]
 name = "rustshield"
 path = "src/main.rs"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

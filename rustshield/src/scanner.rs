@@ -1,4 +1,9 @@
-// scanner.rs — detection pipeline with exception check as layer 0
+// The detection pipeline. Each file goes through the layers in order and the
+// first one with an answer decides the verdict:
+//   0. exceptions the user added (by path, then by hash)
+//   1. SHA-256 signature database
+//   2. YARA-X rules
+//   3. PE structure heuristics (executables only)
 
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -7,13 +12,22 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::db::SignatureDb;
-use crate::yara_scanner::{YaraEngine, MALICIOUS_SEVERITY};
+use crate::yara_scanner::{is_rule_file, YaraEngine, MALICIOUS_SEVERITY};
 
 const ENTROPY_THRESHOLD: f64 = 7.4;
 const HIGH_ENTROPY_SECTION_RATIO: f64 = 0.30;
+/// Heuristic score at which an executable is reported as suspicious.
+const SUSPICIOUS_SCORE: u8 = 2;
 const MIN_PE_BYTES: usize = 4_096;
 const MAX_PE_BYTES: usize = 64 * 1024 * 1024;
-const PE_EXTS: &[&str] = &["exe", "dll", "scr", "sys", "drv", "cpl", "ocx", "com"];
+/// PE files declare their section count in 16 bits; real ones have a handful.
+const MAX_PE_SECTIONS: usize = 96;
+const PE_SECTION_HEADER_LEN: usize = 40;
+const SECTION_EXECUTABLE: u32 = 0x2000_0000;
+const SECTION_WRITABLE: u32 = 0x8000_0000;
+
+const PE_EXTENSIONS: &[&str] = &["exe", "dll", "scr", "sys", "drv", "cpl", "ocx", "com"];
+/// Windows' own folders and installed programs, upper-case.
 const TRUSTED_PREFIXES: &[&str] = &[
     "C:\\WINDOWS\\SYSTEM32\\",
     "C:\\WINDOWS\\SYSWOW64\\",
@@ -45,6 +59,17 @@ pub enum Verdict {
     Malicious(String),
 }
 
+impl Verdict {
+    /// The value stored in the scan log and sent to the app.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Verdict::Clean => "clean",
+            Verdict::Suspicious(_) => "suspicious",
+            Verdict::Malicious(_) => "malicious",
+        }
+    }
+}
+
 pub struct ScanResult {
     pub path: String,
     pub sha256: String,
@@ -63,176 +88,245 @@ pub fn hash_file(path: &Path) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 8192];
     loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
             break;
         }
-        hasher.update(&buf[..n]);
+        hasher.update(&buf[..read]);
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// Bits of information per byte, from 0 (all the same) to 8 (random).
 fn shannon_entropy(data: &[u8]) -> f64 {
     if data.is_empty() {
         return 0.0;
     }
-    let mut c = [0u64; 256];
-    for &b in data {
-        c[b as usize] += 1;
+    let mut counts = [0u64; 256];
+    for &byte in data {
+        counts[byte as usize] += 1;
     }
-    let l = data.len() as f64;
-    c.iter()
-        .filter(|&&x| x > 0)
-        .map(|&x| {
-            let p = x as f64 / l;
+    let len = data.len() as f64;
+    counts
+        .iter()
+        .filter(|&&count| count > 0)
+        .map(|&count| {
+            let p = count as f64 / len;
             -p * p.log2()
         })
         .sum()
 }
 
-fn parse_pe_sections(data: &[u8]) -> Vec<PeSection> {
-    let mut out = Vec::new();
-    if data.len() < 64 || &data[0..2] != b"MZ" {
-        return out;
-    }
-    let pe_off = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap_or([0; 4])) as usize;
-    if pe_off + 24 > data.len() || &data[pe_off..pe_off + 4] != b"PE\0\0" {
-        return out;
-    }
-    let num = u16::from_le_bytes([data[pe_off + 6], data[pe_off + 7]]) as usize;
-    let opt = u16::from_le_bytes([data[pe_off + 20], data[pe_off + 21]]) as usize;
-    if num > 96 {
-        return out;
-    }
-    let sec = pe_off + 24 + opt;
-    for i in 0..num {
-        let s = sec + i * 40;
-        if s + 40 > data.len() {
-            break;
-        }
-        let name = String::from_utf8_lossy(&data[s..s + 8])
-            .trim_matches('\0')
-            .to_string();
-        let raw_size =
-            u32::from_le_bytes(data[s + 16..s + 20].try_into().unwrap_or([0; 4])) as usize;
-        let raw_off =
-            u32::from_le_bytes(data[s + 20..s + 24].try_into().unwrap_or([0; 4])) as usize;
-        let chars = u32::from_le_bytes(data[s + 36..s + 40].try_into().unwrap_or([0; 4]));
-        if raw_size == 0 || raw_off == 0 || raw_off >= data.len() {
-            continue;
-        }
-        let end = (raw_off + raw_size).min(data.len());
-        out.push(PeSection {
-            name,
-            entropy: shannon_entropy(&data[raw_off..end]),
-            is_executable: (chars & 0x2000_0000) != 0,
-            is_writable: (chars & 0x8000_0000) != 0,
-        });
-    }
-    out
+fn read_u16(data: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?))
 }
 
-fn run_heuristics(sections: &[PeSection]) -> (u8, Vec<String>) {
-    let mut score = 0u8;
-    let mut reasons = Vec::new();
-    if sections.is_empty() {
-        return (0, reasons);
+fn read_u32(data: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// The section table of a PE file. Returns nothing for non-PE or damaged data.
+fn parse_pe_sections(data: &[u8]) -> Vec<PeSection> {
+    if data.len() < 64 || &data[0..2] != b"MZ" {
+        return Vec::new();
     }
-    let cands: Vec<&PeSection> = sections
+    let Some(pe_offset) = read_u32(data, 0x3C).map(|o| o as usize) else {
+        return Vec::new();
+    };
+    if data.get(pe_offset..pe_offset + 4) != Some(b"PE\0\0") {
+        return Vec::new();
+    }
+    let (Some(section_count), Some(optional_header_len)) = (
+        read_u16(data, pe_offset + 6),
+        read_u16(data, pe_offset + 20),
+    ) else {
+        return Vec::new();
+    };
+    let section_count = section_count as usize;
+    if section_count > MAX_PE_SECTIONS {
+        return Vec::new();
+    }
+
+    let table = pe_offset + 24 + optional_header_len as usize;
+    (0..section_count)
+        .map(|i| table + i * PE_SECTION_HEADER_LEN)
+        .take_while(|&header| header + PE_SECTION_HEADER_LEN <= data.len())
+        .filter_map(|header| read_section(data, header))
+        .collect()
+}
+
+fn read_section(data: &[u8], header: usize) -> Option<PeSection> {
+    let name = String::from_utf8_lossy(&data[header..header + 8])
+        .trim_matches('\0')
+        .to_string();
+    let raw_size = read_u32(data, header + 16)? as usize;
+    let raw_offset = read_u32(data, header + 20)? as usize;
+    let flags = read_u32(data, header + 36)?;
+    if raw_size == 0 || raw_offset == 0 || raw_offset >= data.len() {
+        return None;
+    }
+    let end = (raw_offset + raw_size).min(data.len());
+    Some(PeSection {
+        name,
+        entropy: shannon_entropy(&data[raw_offset..end]),
+        is_executable: flags & SECTION_EXECUTABLE != 0,
+        is_writable: flags & SECTION_WRITABLE != 0,
+    })
+}
+
+fn section_names(sections: &[&PeSection]) -> String {
+    sections
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Packed or encrypted code looks random. Resources and data are skipped
+/// because compressed images and the like are normal there.
+fn check_entropy(sections: &[PeSection]) -> Option<(u8, String)> {
+    let code: Vec<&PeSection> = sections
         .iter()
         .filter(|s| !s.name.eq_ignore_ascii_case(".rsrc") && !s.name.eq_ignore_ascii_case(".data"))
         .collect();
-    let hi: Vec<&&PeSection> = cands
+    let random: Vec<&PeSection> = code
         .iter()
+        .copied()
         .filter(|s| s.entropy >= ENTROPY_THRESHOLD)
         .collect();
-    if !cands.is_empty() {
-        let ratio = hi.len() as f64 / cands.len() as f64;
-        if ratio >= HIGH_ENTROPY_SECTION_RATIO && !hi.is_empty() {
-            reasons.push(format!(
-                "High-entropy sections ({:.0}% > {:.1} bits): {}",
-                ratio * 100.0,
-                ENTROPY_THRESHOLD,
-                hi.iter()
-                    .map(|s| s.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ));
-            score += 2;
-        }
+    if random.is_empty() {
+        return None;
     }
-    let wx: Vec<&PeSection> = sections
+    let ratio = random.len() as f64 / code.len() as f64;
+    (ratio >= HIGH_ENTROPY_SECTION_RATIO).then(|| {
+        let reason = format!(
+            "High-entropy sections ({:.0}% > {:.1} bits): {}",
+            ratio * 100.0,
+            ENTROPY_THRESHOLD,
+            section_names(&random)
+        );
+        (2, reason)
+    })
+}
+
+/// Code that can rewrite itself is typical of unpackers and shellcode.
+fn check_writable_code(sections: &[PeSection]) -> Option<(u8, String)> {
+    let writable_code: Vec<&PeSection> = sections
         .iter()
         .filter(|s| s.is_executable && s.is_writable)
         .collect();
-    if !wx.is_empty() {
-        reasons.push(format!(
+    (!writable_code.is_empty()).then(|| {
+        let reason = format!(
             "Writable+executable sections: {}",
-            wx.iter()
-                .map(|s| s.name.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        ));
-        score += 2;
-    }
-    let pk: Vec<&str> = sections
-        .iter()
-        .filter_map(|s| {
-            PACKER_SECTION_NAMES
-                .iter()
-                .find(|&&p| s.name.eq_ignore_ascii_case(p))
-                .map(|_| s.name.as_str())
-        })
-        .collect();
-    if !pk.is_empty() {
-        reasons.push(format!("Known packer section names: {}", pk.join(",")));
-        score += 1;
-    }
-    let non_empty = sections.iter().filter(|s| s.entropy > 0.5).count();
-    if non_empty <= 1 && sections.len() <= 2 {
-        reasons.push("Very few PE sections — possibly a packed stub".into());
-        score += 1;
-    }
-    (score, reasons)
+            section_names(&writable_code)
+        );
+        (2, reason)
+    })
 }
 
-/// Windows' own folders and installed programs. Weak signals (heuristics and
-/// review-level YARA matches) are ignored here; strong matches still count.
+fn check_packer_names(sections: &[PeSection]) -> Option<(u8, String)> {
+    let packed: Vec<&PeSection> = sections
+        .iter()
+        .filter(|s| {
+            PACKER_SECTION_NAMES
+                .iter()
+                .any(|name| s.name.eq_ignore_ascii_case(name))
+        })
+        .collect();
+    (!packed.is_empty()).then(|| {
+        let reason = format!("Known packer section names: {}", section_names(&packed));
+        (1, reason)
+    })
+}
+
+fn check_tiny_stub(sections: &[PeSection]) -> Option<(u8, String)> {
+    let with_content = sections.iter().filter(|s| s.entropy > 0.5).count();
+    (with_content <= 1 && sections.len() <= 2).then(|| {
+        (
+            1,
+            "Very few PE sections — possibly a packed stub".to_string(),
+        )
+    })
+}
+
+/// Adds up the checks that fired, with a reason for each.
+fn run_heuristics(sections: &[PeSection]) -> (u8, Vec<String>) {
+    if sections.is_empty() {
+        return (0, Vec::new());
+    }
+    let checks = [
+        check_entropy(sections),
+        check_writable_code(sections),
+        check_packer_names(sections),
+        check_tiny_stub(sections),
+    ];
+    checks
+        .into_iter()
+        .flatten()
+        .fold((0, Vec::new()), |(score, mut reasons), (points, reason)| {
+            reasons.push(reason);
+            (score + points, reasons)
+        })
+}
+
+/// Weak signals (heuristics and review-level YARA matches) are ignored in
+/// these folders; strong matches still count.
 fn is_trusted_system_path(path: &Path) -> bool {
-    let pu = path.to_string_lossy().replace('/', "\\").to_uppercase();
-    TRUSTED_PREFIXES.iter().any(|p| pu.starts_with(*p))
+    let upper = path.to_string_lossy().replace('/', "\\").to_uppercase();
+    TRUSTED_PREFIXES
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+}
+
+fn has_pe_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| PE_EXTENSIONS.iter().any(|pe| ext.eq_ignore_ascii_case(pe)))
 }
 
 fn heuristic_verdict(path: &Path) -> Verdict {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_lowercase())
-        .unwrap_or_default();
-    if !PE_EXTS.contains(&ext.as_str()) {
-        return Verdict::Clean;
-    }
-    if is_trusted_system_path(path) {
+    if !has_pe_extension(path) || is_trusted_system_path(path) {
         return Verdict::Clean;
     }
     let size = path.metadata().map(|m| m.len()).unwrap_or(0) as usize;
     if !(MIN_PE_BYTES..=MAX_PE_BYTES).contains(&size) {
         return Verdict::Clean;
     }
-    let data = match fs::read(path) {
-        Ok(d) => d,
-        Err(_) => return Verdict::Clean,
-    };
-    let sections = parse_pe_sections(&data);
-    if sections.is_empty() {
+    let Ok(data) = fs::read(path) else {
         return Verdict::Clean;
-    }
-    let (score, reasons) = run_heuristics(&sections);
-    if score >= 2 {
+    };
+    let (score, reasons) = run_heuristics(&parse_pe_sections(&data));
+    if score >= SUSPICIOUS_SCORE {
         Verdict::Suspicious(reasons.join(" | "))
     } else {
         Verdict::Clean
     }
+}
+
+fn yara_verdict(path: &Path, yara: &YaraEngine) -> Option<Verdict> {
+    // Rule sources contain the very strings they look for. They are still
+    // hash-checked, and as text files they can't run.
+    if is_rule_file(path) {
+        return None;
+    }
+    let hits = yara.scan_file(path);
+    let highest = hits.iter().map(|h| h.severity).max()?;
+    let names = hits
+        .iter()
+        .map(|h| h.rule.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    Some(if highest >= MALICIOUS_SEVERITY {
+        Verdict::Malicious(format!("YARA:{names}"))
+    } else if is_trusted_system_path(path) {
+        log::debug!(
+            "Review-level match ignored in system folder: {}",
+            path.display()
+        );
+        Verdict::Clean
+    } else {
+        Verdict::Suspicious(format!("YARA:{names}"))
+    })
 }
 
 pub fn scan_file(
@@ -241,84 +335,44 @@ pub fn scan_file(
     yara: &Arc<YaraEngine>,
 ) -> io::Result<ScanResult> {
     let path_str = path.to_string_lossy().to_string();
+    let result = |sha256: String, verdict: Verdict| ScanResult {
+        path: path_str.clone(),
+        sha256,
+        verdict,
+    };
 
-    // Layer 0: exception check by path (no hashing needed — fast)
+    // Checked before hashing, which is the slow part.
     if db.is_path_excepted(&path_str).unwrap_or(false) {
-        log::debug!("Excepted (path): {}", path_str);
-        return Ok(ScanResult {
-            path: path_str,
-            sha256: String::new(),
-            verdict: Verdict::Clean,
-        });
+        log::debug!("Excepted (path): {path_str}");
+        return Ok(result(String::new(), Verdict::Clean));
     }
 
     let sha256 = hash_file(path)?;
-
-    // Layer 0b: exception check by hash
     if db.is_hash_excepted(&sha256).unwrap_or(false) {
-        log::debug!("Excepted (hash): {}", path_str);
-        return Ok(ScanResult {
-            path: path_str,
-            sha256,
-            verdict: Verdict::Clean,
-        });
+        log::debug!("Excepted (hash): {path_str}");
+        return Ok(result(sha256, Verdict::Clean));
     }
 
-    // Layer 1: hash signature DB
     if let Ok(Some((threat_name, _))) = db.lookup(&sha256) {
-        return Ok(ScanResult {
-            path: path_str,
-            sha256,
-            verdict: Verdict::Malicious(threat_name),
-        });
+        return Ok(result(sha256, Verdict::Malicious(threat_name)));
     }
 
-    // Layer 2: YARA
-    // YARA rule sources contain the very strings they look for; skip pattern
-    // matching for them (they are still hash-checked above and cannot run).
-    let is_rule_source = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("yar") || e.eq_ignore_ascii_case("yara"))
-        .unwrap_or(false);
-    let hits = if is_rule_source {
-        Vec::new()
-    } else {
-        yara.scan_file(path)
-    };
-    if !hits.is_empty() {
-        let names = hits
-            .iter()
-            .map(|h| h.rule.as_str())
-            .collect::<Vec<_>>()
-            .join(",");
-        let max = hits.iter().map(|h| h.severity).max().unwrap_or(0);
-        let verdict = if max >= MALICIOUS_SEVERITY {
-            Verdict::Malicious(format!("YARA:{}", names))
-        } else if is_trusted_system_path(path) {
-            log::debug!("Review-level match ignored in system folder: {}", path_str);
-            Verdict::Clean
-        } else {
-            Verdict::Suspicious(format!("YARA:{}", names))
-        };
-        return Ok(ScanResult {
-            path: path_str,
-            sha256,
-            verdict,
-        });
-    }
-
-    // Layer 3: PE heuristics
-    Ok(ScanResult {
-        path: path_str,
-        sha256,
-        verdict: heuristic_verdict(path),
-    })
+    let verdict = yara_verdict(path, yara).unwrap_or_else(|| heuristic_verdict(path));
+    Ok(result(sha256, verdict))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn section(name: &str, entropy: f64, is_executable: bool, is_writable: bool) -> PeSection {
+        PeSection {
+            name: name.into(),
+            entropy,
+            is_executable,
+            is_writable,
+        }
+    }
 
     #[test]
     fn system_folders_are_trusted() {
@@ -337,6 +391,14 @@ mod tests {
         assert!(!is_trusted_system_path(Path::new(
             r"C:\Windows\System32Fake\x.exe"
         )));
+    }
+
+    #[test]
+    fn pe_extensions_ignore_case() {
+        assert!(has_pe_extension(Path::new("setup.EXE")));
+        assert!(has_pe_extension(Path::new("lib.dll")));
+        assert!(!has_pe_extension(Path::new("notes.txt")));
+        assert!(!has_pe_extension(Path::new("no_extension")));
     }
 
     #[test]
@@ -360,18 +422,8 @@ mod tests {
     #[test]
     fn heuristics_flag_packed_writable_code() {
         let sections = vec![
-            PeSection {
-                name: "UPX0".into(),
-                entropy: 7.9,
-                is_executable: true,
-                is_writable: true,
-            },
-            PeSection {
-                name: "UPX1".into(),
-                entropy: 7.8,
-                is_executable: true,
-                is_writable: true,
-            },
+            section("UPX0", 7.9, true, true),
+            section("UPX1", 7.8, true, true),
         ];
         let (score, reasons) = run_heuristics(&sections);
         assert!(score >= 5, "score was {score}");
@@ -381,24 +433,9 @@ mod tests {
     #[test]
     fn heuristics_ignore_normal_sections() {
         let sections = vec![
-            PeSection {
-                name: ".text".into(),
-                entropy: 6.2,
-                is_executable: true,
-                is_writable: false,
-            },
-            PeSection {
-                name: ".rdata".into(),
-                entropy: 4.8,
-                is_executable: false,
-                is_writable: false,
-            },
-            PeSection {
-                name: ".data".into(),
-                entropy: 2.1,
-                is_executable: false,
-                is_writable: true,
-            },
+            section(".text", 6.2, true, false),
+            section(".rdata", 4.8, false, false),
+            section(".data", 2.1, false, true),
         ];
         assert_eq!(run_heuristics(&sections).0, 0);
     }
@@ -428,44 +465,28 @@ mod tests {
         let yara = YaraEngine::load(Some(&rules)).unwrap();
         db.add_signature(&hash_file(&by_hash).unwrap(), "Test.HashMatch", 5)
             .unwrap();
+        let verdict = |path: &Path| scan_file(path, &db, &yara).unwrap().verdict;
 
         // Layer 1: hash signature
-        let r = scan_file(&by_hash, &db, &yara).unwrap();
-        assert_eq!(r.verdict, Verdict::Malicious("Test.HashMatch".into()));
+        assert_eq!(
+            verdict(&by_hash),
+            Verdict::Malicious("Test.HashMatch".into())
+        );
         // Layer 2: YARA severity decides malicious vs suspicious
-        assert!(matches!(
-            scan_file(&high, &db, &yara).unwrap().verdict,
-            Verdict::Malicious(_)
-        ));
-        assert!(matches!(
-            scan_file(&low, &db, &yara).unwrap().verdict,
-            Verdict::Suspicious(_)
-        ));
-        assert_eq!(
-            scan_file(&clean, &db, &yara).unwrap().verdict,
-            Verdict::Clean
-        );
+        assert!(matches!(verdict(&high), Verdict::Malicious(_)));
+        assert!(matches!(verdict(&low), Verdict::Suspicious(_)));
+        assert_eq!(verdict(&clean), Verdict::Clean);
         // Rule sources must not match themselves
-        assert_eq!(
-            scan_file(&rules.join("test.yar"), &db, &yara)
-                .unwrap()
-                .verdict,
-            Verdict::Clean
-        );
+        assert_eq!(verdict(&rules.join("test.yar")), Verdict::Clean);
 
         // Layer 0: exceptions by hash and by path win over detections
-        db.add_exception(Some(&r.sha256), None, "known.bin", None)
+        let known_hash = hash_file(&by_hash).unwrap();
+        db.add_exception(Some(&known_hash), None, "known.bin", None)
             .unwrap();
-        assert_eq!(
-            scan_file(&by_hash, &db, &yara).unwrap().verdict,
-            Verdict::Clean
-        );
+        assert_eq!(verdict(&by_hash), Verdict::Clean);
         db.add_exception(None, Some(&high.to_string_lossy()), "high.bin", None)
             .unwrap();
-        assert_eq!(
-            scan_file(&high, &db, &yara).unwrap().verdict,
-            Verdict::Clean
-        );
+        assert_eq!(verdict(&high), Verdict::Clean);
 
         let _ = fs::remove_dir_all(&dir);
     }

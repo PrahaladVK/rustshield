@@ -1,4 +1,4 @@
-// paths.rs — where RustShield keeps its data, independent of the working directory
+// Where RustShield keeps its data, independent of the working directory.
 
 use std::path::{Path, PathBuf};
 
@@ -72,11 +72,6 @@ mod tests {
         assert!(is_internal(&upper));
         assert!(!is_internal(Path::new("Z:\\somewhere\\else.exe")));
     }
-}
-
-#[cfg(test)]
-mod containment_tests {
-    use super::*;
 
     #[test]
     fn sibling_folders_with_the_same_prefix_are_not_inside() {

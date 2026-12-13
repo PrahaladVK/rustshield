@@ -1,4 +1,3 @@
-// yara_scanner.rs
 // YARA-X pattern scanning. YARA rules describe malware *families* (byte
 // patterns, string combinations, PE header traits), so a slightly modified
 // variant of a known threat is still caught when its hash is new.
@@ -39,6 +38,7 @@ const BUNDLED_RULES: &[(&str, &[u8])] = &[
         include_bytes!(concat!(env!("OUT_DIR"), "/suspicious_pe.yar.bin")),
     ),
 ];
+/// Must match `KEY` in build.rs.
 const RULE_KEY: &[u8] = b"RustShield-rules";
 
 fn decode_rule(encoded: &[u8]) -> String {
@@ -48,6 +48,13 @@ fn decode_rule(encoded: &[u8]) -> String {
         .map(|(i, b)| b ^ RULE_KEY[i % RULE_KEY.len()])
         .collect();
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// `.yar` and `.yara` files, in any letter case.
+pub fn is_rule_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yar") || ext.eq_ignore_ascii_case("yara"))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,12 +86,7 @@ impl YaraEngine {
         if let Some(dir) = extra_dir.filter(|d| d.is_dir()) {
             for entry in fs::read_dir(dir)? {
                 let path = entry?.path();
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if ext != "yar" && ext != "yara" {
+                if !is_rule_file(&path) {
                     continue;
                 }
                 match fs::read_to_string(&path) {
@@ -141,14 +143,12 @@ impl YaraEngine {
 
     /// Read the file then scan it. Files above `MAX_YARA_BYTES` are skipped.
     pub fn scan_file(&self, path: &Path) -> Vec<YaraHit> {
-        match path.metadata() {
-            Ok(m) if m.len() <= MAX_YARA_BYTES => {}
-            _ => return vec![],
+        if !path.metadata().is_ok_and(|m| m.len() <= MAX_YARA_BYTES) {
+            return Vec::new();
         }
-        match fs::read(path) {
-            Ok(data) => self.scan_bytes(&data),
-            Err(_) => vec![],
-        }
+        fs::read(path)
+            .map(|data| self.scan_bytes(&data))
+            .unwrap_or_default()
     }
 }
 
@@ -194,6 +194,14 @@ mod tests {
             "EICAR-STANDARD-", "ANTIVIRUS-TEST-FILE"
         );
         assert!(engine.scan_bytes(mention.as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn rule_files_are_recognised_by_extension() {
+        assert!(is_rule_file(Path::new("rules/test.yar")));
+        assert!(is_rule_file(Path::new("CUSTOM.YARA")));
+        assert!(!is_rule_file(Path::new("notes.txt")));
+        assert!(!is_rule_file(Path::new("yar")));
     }
 
     #[test]

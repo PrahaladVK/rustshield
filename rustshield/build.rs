@@ -9,6 +9,7 @@
 use std::{env, fs, path::Path};
 
 const RULE_FILES: &[&str] = &["eicar.yar", "ransomware.yar", "suspicious_pe.yar"];
+/// Must match `RULE_KEY` in src/yara_scanner.rs.
 const KEY: &[u8] = b"RustShield-rules";
 
 fn main() {
