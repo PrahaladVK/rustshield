@@ -260,7 +260,7 @@ export default function App() {
       const saved = await saveTextFile(`RustShield ${kindName} report ${stamp}.txt`, reportText(result.report, result.label, result.at), lastFolder);
       if (!saved) return; // cancelled
       if (inDesktopApp()) {
-        const folder = saved.replace(/[\/][^\/]*$/, "");
+        const folder = saved.replace(/[\\/][^\\/]*$/, "");
         try { localStorage.setItem("reportFolder", folder); } catch { /* not remembered */ }
         toast(`Report saved to ${friendlyPlace(folder)}.`);
       } else toast("Report downloaded.");

@@ -106,7 +106,7 @@ export async function saveTextFile(suggestedName: string, text: string, startFol
   const { invoke } = await import("@tauri-apps/api/core");
   const path = await save({
     title: "Save scan report",
-    defaultPath: startFolder ? `${startFolder}\${suggestedName}` : suggestedName,
+    defaultPath: startFolder ? `${startFolder}\\${suggestedName}` : suggestedName,
     filters: [{ name: "Text file", extensions: ["txt"] }],
   });
   if (!path) return null;
