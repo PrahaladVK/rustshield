@@ -69,6 +69,12 @@ jobs:
         shell: bash
         working-directory: rustshield-gui
 
+      - run: npm run format:check
+        working-directory: rustshield-gui
+
+      - run: npm run lint
+        working-directory: rustshield-gui
+
       - run: npm run build
         working-directory: rustshield-gui
 
@@ -79,6 +85,8 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -102,6 +110,14 @@ jobs:
         shell: bash
         working-directory: rustshield-gui
 
-      - name: Check
-        run: cargo check --locked
+      - name: Format
+        run: cargo fmt --check
+        working-directory: rustshield-gui/src-tauri
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: rustshield-gui/src-tauri
+
+      - name: Test
+        run: cargo test --locked
         working-directory: rustshield-gui/src-tauri
