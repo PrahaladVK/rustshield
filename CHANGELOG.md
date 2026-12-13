@@ -16,6 +16,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.3.1] — 2026-12-14
+
+### Fixed
+- **Save report** put a broken file name in the Save dialog after the first
+  save, and remembered the whole file path instead of its folder ([#33])
+
+### Changed
+- The engine's API code is split by area (scans, and quarantine with trusted
+  files), and real-time protection and on-demand scans now share one
+  check-log-quarantine step instead of two copies ([#34])
+- The app's screens each have their own file ([#34])
+- New tests check that the engine's responses keep the fields the app reads,
+  and run a scan through the API ([#34])
+- CI also lints and format-checks the app, and runs clippy and tests on the
+  desktop shell ([#34])
+
+---
+
 ## [1.3.0] — 2026-12-06
 
 ### Added
@@ -254,7 +272,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 - Tauri v2.x · React 18 · TypeScript · Vite 6
 - Target: Windows 10 (build 1903+) / Windows 11 · x86_64-pc-windows-msvc
 
-[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/PrahaladVK/rustshield/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/PrahaladVK/rustshield/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/PrahaladVK/rustshield/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/PrahaladVK/rustshield/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/PrahaladVK/rustshield/compare/v1.1.0...v1.1.1
@@ -285,6 +304,8 @@ Initial release — core engine and desktop GUI functional end-to-end.
 [#30]: https://github.com/PrahaladVK/rustshield/issues/30
 [#31]: https://github.com/PrahaladVK/rustshield/issues/31
 [#32]: https://github.com/PrahaladVK/rustshield/issues/32
+[#33]: https://github.com/PrahaladVK/rustshield/issues/33
+[#34]: https://github.com/PrahaladVK/rustshield/issues/34
 [#1]: https://github.com/PrahaladVK/rustshield/issues/1
 [#2]: https://github.com/PrahaladVK/rustshield/issues/2
 [#3]: https://github.com/PrahaladVK/rustshield/issues/3

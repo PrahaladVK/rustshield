@@ -1,6 +1,6 @@
 # RustShield
 
-[![Version](https://img.shields.io/badge/version-1.3.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.1-blue)](CHANGELOG.md)
 [![CI](https://github.com/PrahaladVK/rustshield/actions/workflows/ci.yml/badge.svg)](https://github.com/PrahaladVK/rustshield/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
