@@ -56,7 +56,13 @@ export function when(ts: string): string {
   const days = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
   if (days === 0) return `Today, ${time}`;
   if (days === 1) return `Yesterday, ${time}`;
-  return d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" }) + `, ${time}`;
+  return (
+    d.toLocaleDateString([], {
+      day: "numeric",
+      month: "short",
+      year: d.getFullYear() === now.getFullYear() ? undefined : "numeric",
+    }) + `, ${time}`
+  );
 }
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
@@ -74,7 +80,8 @@ export function duration(secs: number): string {
   if (secs < 1) return "under a second";
   const s = Math.round(secs);
   if (s < 60) return `${s} sec`;
-  const m = Math.floor(s / 60), r = s % 60;
+  const m = Math.floor(s / 60),
+    r = s % 60;
   if (m < 60) return r ? `${m} min ${r} sec` : `${m} min`;
   const h = Math.floor(m / 60);
   return `${h} hr ${m % 60} min`;

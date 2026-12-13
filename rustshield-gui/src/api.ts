@@ -20,9 +20,23 @@ export interface Progress {
   threats_found: number;
   elapsed_secs: number;
 }
-export interface Detection { file_path: string; sha256: string; verdict: string; timestamp: string; }
-export interface DetectionPage { items: Detection[]; total: number; page: number; per_page: number; }
-export interface ScanResult { files_scanned: number; threats_found: number; cancelled: boolean; }
+export interface Detection {
+  file_path: string;
+  sha256: string;
+  verdict: string;
+  timestamp: string;
+}
+export interface DetectionPage {
+  items: Detection[];
+  total: number;
+  page: number;
+  per_page: number;
+}
+export interface ScanResult {
+  files_scanned: number;
+  threats_found: number;
+  cancelled: boolean;
+}
 export interface Report {
   scan_path: string;
   files_scanned: number;
@@ -31,8 +45,21 @@ export interface Report {
   cancelled: boolean;
   detections: Detection[];
 }
-export interface QuarantineItem { id: number; sha256: string; threat_name: string; original_path: string; quarantined_at: string; }
-export interface AllowedItem { id: number; sha256?: string; file_path?: string; file_name: string; reason?: string; added_at: string; }
+export interface QuarantineItem {
+  id: number;
+  sha256: string;
+  threat_name: string;
+  original_path: string;
+  quarantined_at: string;
+}
+export interface AllowedItem {
+  id: number;
+  sha256?: string;
+  file_path?: string;
+  file_name: string;
+  reason?: string;
+  added_at: string;
+}
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(BASE + path, {
@@ -42,7 +69,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
   return r.json() as Promise<T>;
 }
-const post = <T,>(path: string, body?: unknown) =>
+const post = <T>(path: string, body?: unknown) =>
   req<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const api = {
@@ -52,8 +79,7 @@ export const api = {
   cancel: () => post<unknown>("/scan/cancel"),
   progress: () => req<Progress>("/scan/progress"),
   report: () => req<Report | null>("/scan/report"),
-  detections: (page: number, perPage: number) =>
-    req<DetectionPage>(`/detections?page=${page}&per_page=${perPage}`),
+  detections: (page: number, perPage: number) => req<DetectionPage>(`/detections?page=${page}&per_page=${perPage}`),
   quarantine: () => req<QuarantineItem[]>("/quarantine"),
   restore: (id: number, trust: boolean) =>
     post<{ success: boolean; message?: string }>("/quarantine/restore", { id, add_exception: trust }),
@@ -98,7 +124,9 @@ export async function saveTextFile(suggestedName: string, text: string, startFol
   if (!inDesktopApp()) {
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
     const a = document.createElement("a");
-    a.href = url; a.download = suggestedName; a.click();
+    a.href = url;
+    a.download = suggestedName;
+    a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     return suggestedName;
   }
